@@ -8,6 +8,7 @@ namespace WebRTCStreamSDK.Internal
     /// <summary>
     /// Wraps RTCPeerConnection creation, offer/answer exchange and bitrate control.
     /// Needs a MonoBehaviour "runner" purely to host coroutines.
+    /// CHANGE vs original: accepts the browser's unreliable "control" data channel (UDP-like).
     /// </summary>
     internal class WebRTCSession
     {
@@ -20,6 +21,7 @@ namespace WebRTCStreamSDK.Internal
         private readonly MonoBehaviour _runner;
         private RTCPeerConnection _pc;
         private RTCDataChannel _dataChannel;
+        private RTCDataChannel _controlChannel; // opened by the browser dashboard
 
         public bool IsDataChannelOpen => _dataChannel != null && _dataChannel.ReadyState == RTCDataChannelState.Open;
 
@@ -57,6 +59,8 @@ namespace WebRTCStreamSDK.Internal
 
         public void Dispose()
         {
+            _controlChannel?.Close();
+            _controlChannel = null;
             _dataChannel?.Close();
             _dataChannel = null;
             _pc?.Dispose();
@@ -79,6 +83,15 @@ namespace WebRTCStreamSDK.Internal
                 OnIceCandidate?.Invoke(candidate);
             };
             _pc.OnConnectionStateChange = state => OnConnectionStateChange?.Invoke(state);
+
+            // NEW: the browser opens an unreliable/unordered "control" channel on the live connection.
+            // Its messages use the same JSON as the telemetry channel, so they go to the same handler.
+            _pc.OnDataChannel = channel =>
+            {
+                if (channel.Label != "control") return;
+                _controlChannel = channel;
+                channel.OnMessage = bytes => OnDataChannelMessage?.Invoke(System.Text.Encoding.UTF8.GetString(bytes));
+            };
 
             // Per-player control/telemetry channel, negotiated as part of the initial offer —
             // must be created before CreateOffer() so it's included in the SDP.

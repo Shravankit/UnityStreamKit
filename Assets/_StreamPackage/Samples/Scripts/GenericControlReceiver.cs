@@ -11,34 +11,12 @@ namespace WebRTCStream
     public class ControlEvent : UnityEvent<string> { } // invoked with command.value
 
     /// <summary>
-    /// A domain-agnostic receiver for StreamSDK.OnControlReceived — no vehicle,
-    /// no NWH, no assumption about what a "target" means. Any other script can
-    /// register interest in a specific target string at runtime and get called
-    /// back with just that command's value, without this file ever needing to
-    /// know that target exists.
-    ///
-    /// Two ways to react to a command:
-    ///
-    ///   1. From code — register a handler for a target:
-    ///        receiver.RegisterHandler("throttleOverride", value =>
-    ///        {
-    ///            float throttle = float.Parse(value);
-    ///            myVehicle.input.Vertical = throttle;
-    ///        });
-    ///
-    ///   2. From the inspector — add an entry under "Inspector Bound Targets"
-    ///      with the target name, then drag in a method (e.g. a UnityEvent<string>)
-    ///      the same way you'd wire a Button.onClick.
-    ///
-    /// Both can be used at once; every matching handler and inspector event
-    /// fires for a given target. Unhandled targets are logged as warnings so
-    /// you notice a typo instead of silently dropping commands.
-    ///
-    /// Setup:
-    ///   1. Add this component next to your StreamSDK component.
-    ///   2. Assign streamSDK in the inspector.
-    ///   3. Call RegisterHandler() from whatever script needs to react, or
-    ///      wire the inspector list.
+    /// Domain-agnostic receiver for StreamSDK.OnControlReceived. Other scripts register interest in a
+    /// target string and get called back with that command's value:
+    ///   receiver.RegisterHandler("throttleOverride", value => { ... });
+    /// or wire a target name to a UnityEvent under "Inspector Bound Targets".
+    /// Leave streamSDK empty to use StreamSDK.Instance (works across scene loads).
+    /// Unhandled targets are logged so typos are noticed.
     /// </summary>
     [AddComponentMenu("WebRTC Stream SDK/Samples/Generic Control Receiver")]
     public class GenericControlReceiver : MonoBehaviour
@@ -59,29 +37,39 @@ namespace WebRTCStream
         public event Action<ControlCommand> OnAnyCommand;
 
         private readonly Dictionary<string, Action<string>> _handlers = new Dictionary<string, Action<string>>();
+        private bool _bound;
 
-        private void OnEnable()
+        private void OnEnable() => TryBind();
+
+        private void Start()
         {
-            if (streamSDK != null) streamSDK.OnControlReceived += HandleCommand;
+            if (!_bound) TryBind(); // the SDK may have been created after our OnEnable
         }
 
         private void OnDisable()
         {
-            if (streamSDK != null) streamSDK.OnControlReceived -= HandleCommand;
+            if (streamSDK != null && _bound) streamSDK.OnControlReceived -= HandleCommand;
+            _bound = false;
+        }
+
+        private void TryBind()
+        {
+            if (streamSDK == null) streamSDK = StreamSDK.Instance;
+            if (streamSDK == null || _bound) return;
+            streamSDK.OnControlReceived += HandleCommand;
+            _bound = true;
         }
 
         /// <summary>Bind to a StreamSDK from code instead of the inspector.</summary>
         public void Bind(StreamSDK sdk)
         {
-            if (streamSDK != null && enabled) streamSDK.OnControlReceived -= HandleCommand;
+            if (streamSDK != null && _bound) streamSDK.OnControlReceived -= HandleCommand;
+            _bound = false;
             streamSDK = sdk;
-            if (streamSDK != null && enabled) streamSDK.OnControlReceived += HandleCommand;
+            if (enabled) TryBind();
         }
 
-        /// <summary>
-        /// Register a callback for a specific command target. Multiple handlers
-        /// can be registered for the same target — all of them fire.
-        /// </summary>
+        /// <summary>Register a callback for a specific command target. Several handlers per target are allowed.</summary>
         public void RegisterHandler(string target, Action<string> handler)
         {
             if (_handlers.TryGetValue(target, out var existing))

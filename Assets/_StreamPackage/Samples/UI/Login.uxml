@@ -1,0 +1,18 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="login-panel">
+        <ui:Label text="Driving Simulator" />
+        <ui:TextField name="username-field" label="Username" />
+        <ui:TextField name="password-field" label="Password" />
+        <ui:Label name="error-label" />
+        <ui:VisualElement style="flex-direction: row;">
+            <ui:Button name="login-button" text="Log in" />
+            <ui:Button name="register-button" text="Register" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+    <ui:VisualElement name="waiting-panel" style="display: none;">
+        <ui:Label name="user-label" />
+        <ui:Label name="status-label" text="Connecting…" />
+        <ui:Button name="ready-button" text="I'm ready" />
+        <ui:Button name="logout-button" text="Log out" />
+    </ui:VisualElement>
+</ui:UXML>

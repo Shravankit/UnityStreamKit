@@ -14,7 +14,8 @@ namespace WebRTCStreamPackage.Runtime.Internal
         public event Action<string> OnRegistered;
         public event Action<string> OnAnswer;
         public event Action<string, string, int> OnIce;
-        public event Action OnViewerLeft;   // the dashboard viewer went away (refresh/close): send a fresh offer
+        public event Action OnViewerLeft;      // the dashboard viewer went away: send a fresh offer
+        public event Action<string> OnLaunch;  // the instructor asked this player to load a scene
         public event Action<string> OnError;
         public event Action OnClosed;
 
@@ -61,7 +62,19 @@ namespace WebRTCStreamPackage.Runtime.Internal
             }
         }
 
-        public void Register(string playerName) => Send(JsonUtility.ToJson(new RegisterMsg { type = "register_player", name = playerName }));
+        public void Register(string playerName, string state, string scene, string[] scenes, string token) =>
+        Send(JsonUtility.ToJson(new RegisterMsg
+        {
+            type = "register_player",
+            name = playerName,
+            state = state,
+            scene = scene,
+            scenes = scenes ?? new string[0],
+            token = token ?? ""
+        }));
+
+        public void SendState(string state, string scene, bool streaming) =>
+            Send(JsonUtility.ToJson(new StateMsg { state = state, scene = scene, streaming = streaming }));
 
         public void SendOffer(string playerId, string sdp) => Send(JsonUtility.ToJson(new SdpMsg { type = "offer", playerId = playerId, sdp = sdp }));
 
@@ -107,6 +120,9 @@ namespace WebRTCStreamPackage.Runtime.Internal
                     break;
                 case "viewer_left":
                     OnViewerLeft?.Invoke();
+                    break;
+                case "launch":
+                    OnLaunch?.Invoke(JsonUtility.FromJson<LaunchMsg>(json).scene);
                     break;
                 case "__connect_failed":
                     OnError?.Invoke("Could not reach the signaling server.");

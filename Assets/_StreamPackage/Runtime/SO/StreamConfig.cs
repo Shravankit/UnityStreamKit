@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace WebRTCStreamPackage.Runtime.SO
@@ -13,7 +14,7 @@ namespace WebRTCStreamPackage.Runtime.SO
         public string serverIP = "127.0.0.1";
         public int serverPort = 3000; //port
 
-        [Tooltip("Leave blank to auto-generate from SystemInfo.deviceUniqueIdentifier")]
+        [Tooltip("Leave blank to auto-generate from the GameObject name + a random suffix")]
         public string playerName = "";
 
         [Header("Stream Quality")]
@@ -42,6 +43,13 @@ namespace WebRTCStreamPackage.Runtime.SO
         [Tooltip("If unchecked, incoming control commands from the remote/website side are ignored — telemetry still streams out either way. Can also be toggled at runtime via StreamSDK.SetRemoteControlEnabled().")]
         public bool allowRemoteControl = true;
 
+        [Header("Instructor Dashboard")]
+        [Tooltip("Scene names the instructor can launch on this player. Leave empty and the dashboard shows its default buttons (which all start 'Default' for now).")]
+        public string[] advertisedScenes = { };
+
+        [Tooltip("Scene loaded when the instructor's launch request carries no scene name.")]
+        public string defaultScene = "Default";
+
         /// <summary>
         /// The base "ws://host:port" the client should actually connect to —
         /// serverUrl verbatim (normalized) if you set one, otherwise built from
@@ -52,6 +60,18 @@ namespace WebRTCStreamPackage.Runtime.SO
             string.IsNullOrWhiteSpace(serverUrl)
                 ? $"ws://{serverIP}:{serverPort}"
                 : NormalizeUrl(serverUrl);
+
+        /// <summary>Same server over http(s), for the REST endpoints (results). ws:// becomes http://, wss:// becomes https://.</summary>
+        public string HttpUrl
+        {
+            get
+            {
+                string u = ResolvedUrl;
+                if (u.StartsWith("wss://", StringComparison.OrdinalIgnoreCase)) return "https://" + u.Substring(6);
+                if (u.StartsWith("ws://", StringComparison.OrdinalIgnoreCase)) return "http://" + u.Substring(5);
+                return u;
+            }
+        }
 
         private static string NormalizeUrl(string url)
         {

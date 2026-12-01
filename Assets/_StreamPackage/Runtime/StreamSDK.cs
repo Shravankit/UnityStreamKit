@@ -10,9 +10,21 @@ using WebRTCStreamPackage.Runtime.Internal;
 
 namespace WebRTCStreamSDK
 {
+    /// <summary>
+    /// Two independent things:
+    ///   LOBBY     – EnterLobby(): connect to the dashboard's signaling server and be listed there
+    ///               (waiting / ready / ...), without streaming. The instructor can launch a scene.
+    ///   STREAMING – StartStreaming(camera): capture a camera and offer it to the dashboard.
+    /// StartStreaming() on its own still works exactly like before (it connects by itself).
+    /// </summary>
     [AddComponentMenu("WebRTC Stream SDK/Stream SDK")]
     public class StreamSDK : MonoBehaviour
     {
+        public const string StateWaiting = "waiting";
+        public const string StateReady = "ready";
+        public const string StateLaunching = "launching";
+        public const string StatePlaying = "playing";
+
         private static readonly List<StreamSDK> _all = new List<StreamSDK>();
         public static IReadOnlyList<StreamSDK> AllInstances => _all;
         public static StreamSDK Instance { get; private set; }
@@ -25,19 +37,37 @@ namespace WebRTCStreamSDK
 
         [SerializeField] private StreamConfig config;
 
+        [Tooltip("Keep this object (its root) alive when scenes change, so the lobby connection and stream survive a scene launch. Put the SDK, SceneLauncher and ResultReporter on one dedicated root object. A second persistent SDK created by reloading the lobby scene destroys itself.")]
+        [SerializeField] private bool persistAcrossScenes = false;
+
         public event Action OnConnected;
         public event Action OnDisconnected;
         public event Action<string> OnError;
         public event Action<RTCPeerConnectionState> OnConnectionStateChanged;
         public event Action<ControlCommand> OnControlReceived;
 
+        /// <summary>The instructor asked this player to load a scene (argument = scene name, may be empty).</summary>
+        public event Action<string> OnLaunchRequested;
+
+        /// <summary>True when the signaling server accepted this player's registration, false when that is lost.</summary>
+        public event Action<bool> OnServerConnectionChanged;
+
         /// <summary>True from StartStreaming() until StopStreaming(). Stays true while waiting for / reconnecting to the server.</summary>
         public bool IsStreaming { get; private set; }
+
+        /// <summary>True between EnterLobby() and LeaveLobby().</summary>
+        public bool IsInLobby => _lobbyRequested;
 
         /// <summary>True while the signaling WebSocket is open and this player is registered on the server.</summary>
         public bool IsServerConnected => _signaling != null && _signaling.IsOpen && _playerId != null;
 
         public string PlayerId => _playerId;
+        /// <summary>Name shown on the dashboard. Available after EnterLobby()/StartStreaming().</summary>
+        public string PlayerName { get; private set; }
+        /// <summary>http(s) base URL of the dashboard server, for REST calls such as results.</summary>
+        public string HttpBaseUrl { get; private set; }
+        public string State => _state;
+        public string CurrentScene => _scene;
         public bool IsRemoteControlEnabled { get; private set; }
 
         private readonly List<IStreamTelemetryProvider> _telemetryProviders = new List<IStreamTelemetryProvider>();
@@ -50,37 +80,132 @@ namespace WebRTCStreamSDK
         private MediaStream _mediaStream;
         private VideoStreamTrack _videoTrack;
         private string _playerId;
-        private string _resolvedPlayerName;
         private Coroutine _telemetryRoutine;
-        private Coroutine _streamRoutine;
+        private Coroutine _networkRoutine;
         private bool _usesUpdateLoop;
         private bool _needRetry;
+        private bool _lobbyRequested;
+        private bool _serverConnected;
+        private bool _isDuplicate;
+        private string _state = StateWaiting;
+        private string _stateBeforeLaunch = StateWaiting;
+        private string _scene = "";
+
+        //player name
+        /// <summary>Login token from the backend; sent when registering so the server knows who this player is.</summary>
+        public string AuthToken { get; private set; }
+        public void SetAuthToken(string token) => AuthToken = token;
+
+        private string _customName;
+
+        /// <summary>Call before EnterLobby(): the name the dashboard shows (the login username).</summary>
+        public void SetPlayerName(string name)
+        {
+            _customName = name;
+            PlayerName = name;
+        }
+        //.....
 
         private void Awake()
         {
+            if (persistAcrossScenes)
+            {
+                for (int i = 0; i < _all.Count; i++)
+                {
+                    if (_all[i] != null && _all[i] != this && _all[i].persistAcrossScenes)
+                    {
+                        _isDuplicate = true;                   // the lobby scene was reloaded: keep the original
+                        Destroy(transform.root.gameObject);
+                        return;
+                    }
+                }
+                DontDestroyOnLoad(transform.root.gameObject);
+            }
+
             if (Instance == null) Instance = this;
             _all.Add(this);
+            if (config != null) HttpBaseUrl = config.HttpUrl;
         }
 
         private void Update() => _signaling?.Tick();
 
         private void OnDestroy()
         {
+            if (_isDuplicate) return;
             _all.Remove(this);
             if (Instance == this) Instance = _all.Count > 0 ? _all[0] : null;
+            _lobbyRequested = false;
             StopStreaming();
+            EndNetwork();
         }
+
+        // ------------------------------------------------------------------ lobby
+
+        /// <summary>Connect to the dashboard and be listed there without streaming.</summary>
+        public void EnterLobby(StreamConfig overrideConfig = null)
+        {
+            var cfg = ResolveConfig(overrideConfig);
+            if (cfg == null) return;
+
+            _lobbyRequested = true;
+            IsRemoteControlEnabled = cfg.allowRemoteControl;
+            if (_networkRoutine == null) _networkRoutine = StartCoroutine(NetworkRoutine(cfg));
+        }
+
+        /// <summary>Disconnect from the dashboard (also stops streaming).</summary>
+        public void LeaveLobby()
+        {
+            _lobbyRequested = false;
+            if (IsStreaming) StopStreaming(); // ends the network because the lobby is no longer requested
+            else EndNetwork();
+        }
+
+        /// <summary>Tell the dashboard what this player is doing (waiting / ready / launching / playing).</summary>
+        public void SetState(string state, string scene = null)
+        {
+            _state = state;
+            if (scene != null) _scene = scene;
+            PushState();
+        }
+
+        /// <summary>Call when a launch request cannot be carried out; restores the state from before it.</summary>
+        public void CancelLaunch()
+        {
+            if (_state != StateLaunching) return;
+            _state = _stateBeforeLaunch;
+            PushState();
+        }
+
+        private void PushState()
+        {
+            if (IsServerConnected) _signaling.SendState(_state, _scene, IsStreaming);
+        }
+
+        // ------------------------------------------------------------------ streaming
 
         public void StartStreaming(Camera streamCamera, StreamConfig overrideConfig = null)
         {
             if (IsStreaming) { Debug.LogWarning("[WebRTCStreamSDK] Already streaming."); return; }
             if (streamCamera == null) { RaiseError("No camera assigned."); return; }
 
-            var cfg = overrideConfig != null ? overrideConfig : config;
-            if (cfg == null) { RaiseError("No StreamConfig assigned."); return; }
+            var cfg = ResolveConfig(overrideConfig);
+            if (cfg == null) return;
 
             IsStreaming = true;
-            _streamRoutine = StartCoroutine(StreamRoutine(streamCamera, cfg));
+            IsRemoteControlEnabled = cfg.allowRemoteControl;
+            SetupCapture(streamCamera, cfg);
+            AcquireUpdateLoop();
+
+            _state = StatePlaying; // the register message (if we connect now) carries this
+            if (_networkRoutine == null)
+            {
+                _networkRoutine = StartCoroutine(NetworkRoutine(cfg));
+            }
+            else
+            {
+                PushState();
+                if (_playerId != null) BuildSessionAndOffer(cfg); // already registered from the lobby
+            }
         }
 
         public void StopStreaming()
@@ -88,10 +213,10 @@ namespace WebRTCStreamSDK
             if (!IsStreaming) return;
             IsStreaming = false;
 
-            if (_streamRoutine != null) StopCoroutine(_streamRoutine);
-            _streamRoutine = null;
-
-            StopNetwork();
+            if (_telemetryRoutine != null) StopCoroutine(_telemetryRoutine);
+            _telemetryRoutine = null;
+            _session?.Dispose();
+            _session = null;
 
             _videoTrack?.Dispose(); _videoTrack = null;
             _mediaStream?.Dispose(); _mediaStream = null;
@@ -102,6 +227,17 @@ namespace WebRTCStreamSDK
             _previousTarget = null;
 
             if (_rt != null) { _rt.Release(); Destroy(_rt); _rt = null; }
+
+            if (_lobbyRequested)
+            {
+                // Stay listed on the dashboard; streaming=false makes the server drop our stale offer.
+                if (_state != StateLaunching) _state = StateWaiting;
+                PushState();
+            }
+            else
+            {
+                EndNetwork();
+            }
 
             OnDisconnected?.Invoke();
         }
@@ -120,6 +256,17 @@ namespace WebRTCStreamSDK
         }
 
         public void SetRemoteControlEnabled(bool enabled) => IsRemoteControlEnabled = enabled;
+
+        // ------------------------------------------------------------------ internals
+
+        private StreamConfig ResolveConfig(StreamConfig overrideConfig)
+        {
+            var cfg = overrideConfig != null ? overrideConfig : config;
+            if (cfg == null) { RaiseError("No StreamConfig assigned."); return null; }
+            HttpBaseUrl = cfg.HttpUrl;
+            ResolvePlayerName(cfg);
+            return cfg;
+        }
 
         private void AcquireUpdateLoop()
         {
@@ -146,12 +293,10 @@ namespace WebRTCStreamSDK
             _updateRunner = null;
         }
 
-        // Capture (camera -> RenderTexture -> video track) is created ONCE and keeps running whether or not the
-        // server is reachable. Only the network part (signaling + peer connection) is retried in a loop.
-        private IEnumerator StreamRoutine(Camera streamCamera, StreamConfig cfg)
+        // Capture (camera -> RenderTexture -> video track) is created once per StartStreaming() and keeps
+        // running whether or not the server is reachable.
+        private void SetupCapture(Camera streamCamera, StreamConfig cfg)
         {
-            IsRemoteControlEnabled = cfg.allowRemoteControl;
-
             var format = WebRTC.GetSupportedRenderTextureFormat(SystemInfo.graphicsDeviceType);
             _rt = new RenderTexture(cfg.captureWidth, cfg.captureHeight, 24, format) { antiAliasing = 1 };
             _rt.Create();
@@ -163,17 +308,20 @@ namespace WebRTCStreamSDK
             _videoTrack = new VideoStreamTrack(_rt);
             _mediaStream = new MediaStream();
             _mediaStream.AddTrack(_videoTrack);
+        }
 
-            AcquireUpdateLoop();
-
-            while (IsStreaming)
+        // Network part (signaling + peer connection) runs while the lobby is requested OR we are streaming,
+        // and is retried in a loop.
+        private IEnumerator NetworkRoutine(StreamConfig cfg)
+        {
+            while (_lobbyRequested || IsStreaming)
             {
                 _needRetry = false;
                 _playerId = null;
                 StartNetwork(cfg);
 
                 float waited = 0f;
-                while (IsStreaming && !_needRetry)
+                while ((_lobbyRequested || IsStreaming) && !_needRetry)
                 {
                     waited += Time.unscaledDeltaTime;
                     if (_playerId == null && waited > RegisterTimeoutSeconds)
@@ -185,11 +333,19 @@ namespace WebRTCStreamSDK
                 }
 
                 StopNetwork();
-                if (!IsStreaming) yield break;
+                if (!(_lobbyRequested || IsStreaming)) break;
 
-                OnDisconnected?.Invoke();
+                if (IsStreaming) OnDisconnected?.Invoke();
                 yield return new WaitForSecondsRealtime(Mathf.Max(0.5f, cfg.reconnectDelaySeconds));
             }
+            _networkRoutine = null;
+        }
+
+        private void EndNetwork()
+        {
+            if (_networkRoutine != null) StopCoroutine(_networkRoutine);
+            _networkRoutine = null;
+            StopNetwork();
         }
 
         private void StartNetwork(StreamConfig cfg)
@@ -197,18 +353,38 @@ namespace WebRTCStreamSDK
             var sig = new SignalingClient();
             _signaling = sig;
 
-            sig.OnOpen += () => { if (_signaling == sig) sig.Register(ResolvePlayerName(cfg)); };
+            sig.OnOpen += () =>
+                            {
+                                if (_signaling == sig) sig.Register(ResolvePlayerName(cfg), _state, _scene, cfg.advertisedScenes, AuthToken);
+                            };
             sig.OnRegistered += id =>
             {
                 if (_signaling != sig) return;
                 _playerId = id;
-                BuildSessionAndOffer(cfg);
+                SetServerConnected(true);
+                if (IsStreaming && _mediaStream != null) BuildSessionAndOffer(cfg);
             };
             sig.OnAnswer += sdp => { if (_signaling == sig) _session?.SetRemoteAnswer(sdp); };
             sig.OnIce += (c, mid, idx) => { if (_signaling == sig) _session?.AddRemoteIce(c, mid, idx); };
             // The dashboard viewer left (browser refresh/close/stop watching): its session is used up,
             // so build a brand-new peer connection + offer and the next viewer can pick the stream up.
-            sig.OnViewerLeft += () => { if (_signaling == sig && _playerId != null) BuildSessionAndOffer(cfg); };
+            sig.OnViewerLeft += () =>
+            {
+                if (_signaling == sig && _playerId != null && IsStreaming && _mediaStream != null) BuildSessionAndOffer(cfg);
+            };
+            sig.OnLaunch += scene =>
+            {
+                if (_signaling != sig) return;
+                if (OnLaunchRequested == null)
+                {
+                    Debug.LogWarning("[WebRTCStreamSDK] Launch requested but nothing handles OnLaunchRequested (add a SceneLauncher).");
+                    PushState(); // the server already marked us 'launching'; correct that
+                    return;
+                }
+                if (_state != StateLaunching) _stateBeforeLaunch = _state;
+                _state = StateLaunching;
+                OnLaunchRequested.Invoke(scene);
+            };
             sig.OnError += err =>
             {
                 if (_signaling != sig) return;
@@ -231,7 +407,15 @@ namespace WebRTCStreamSDK
             var sig = _signaling;
             _signaling = null;
             _playerId = null;
+            SetServerConnected(false);
             if (sig != null) _ = sig.Close();
+        }
+
+        private void SetServerConnected(bool connected)
+        {
+            if (_serverConnected == connected) return;
+            _serverConnected = connected;
+            OnServerConnectionChanged?.Invoke(connected);
         }
 
         private void BuildSessionAndOffer(StreamConfig cfg)
@@ -310,10 +494,11 @@ namespace WebRTCStreamSDK
 
         private string ResolvePlayerName(StreamConfig cfg)
         {
-            if (!string.IsNullOrEmpty(cfg.playerName)) return cfg.playerName;
-            if (string.IsNullOrEmpty(_resolvedPlayerName))
-                _resolvedPlayerName = $"{gameObject.name}-{Guid.NewGuid().ToString("N").Substring(0, 6)}";
-            return _resolvedPlayerName;
+            if (!string.IsNullOrEmpty(_customName)) PlayerName = _customName;
+            else if (!string.IsNullOrEmpty(cfg.playerName)) PlayerName = cfg.playerName;
+            else if (string.IsNullOrEmpty(PlayerName))
+                PlayerName = $"{gameObject.name}-{Guid.NewGuid().ToString("N").Substring(0, 6)}";
+            return PlayerName;
         }
 
         private void RaiseError(string message)

@@ -24,6 +24,13 @@ namespace WebRTCStreamPackage.Runtime.SO
         [Tooltip("Target bitrate in kbps, e.g. 8000 = 8 Mbps")]
         public int bitrateKbps = 8000;
 
+        [Header("Networking")]
+        [Tooltip("Seconds to wait before retrying the signaling connection.")]
+        public float reconnectDelaySeconds = 3f;
+
+        [Tooltip("Ignore ICE candidates that do not use UDP.")]
+        public bool udpOnly = false;
+
         [Header("ICE Servers")]
         public string[] stunServers = { "stun:stun.l.google.com:19302" };
 

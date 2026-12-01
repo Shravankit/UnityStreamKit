@@ -14,29 +14,20 @@ namespace WebRTCStreamPackage.Runtime.Internal
         public event Action<string> OnRegistered;
         public event Action<string> OnAnswer;
         public event Action<string, string, int> OnIce;
+        public event Action OnViewerLeft;   // the dashboard viewer went away (refresh/close): send a fresh offer
         public event Action<string> OnError;
         public event Action OnClosed;
 
         WebSocket webSocket;
+        bool _disposed; // after Close(), late socket events are ignored
 
         readonly Queue<string> _msgQueue = new Queue<string>();
         readonly object _queueLock = new object();
 
-        public bool IsOpen => webSocket != null && webSocket.State == WebSocketState.Open;
+        public bool IsOpen => !_disposed && webSocket != null && webSocket.State == WebSocketState.Open;
 
-        /// <summary>
-        /// Connects using the resolved base URL from a StreamConfig (either its
-        /// explicit serverUrl override, or serverIP:serverPort built together) —
-        /// this is the "change it directly in the config, client just uses it"
-        /// path. "/signaling" is appended here so callers never need to know
-        /// the path.
-        /// </summary>
         public IEnumerator Connect(StreamConfig cfg) => Connect(cfg.ResolvedUrl);
 
-        /// <summary>
-        /// Connects to an explicit base URL, e.g. "ws://192.168.1.50:3000" or
-        /// just "192.168.1.50:3000" (ws:// is added automatically if missing).
-        /// </summary>
         public IEnumerator Connect(string baseUrl)
         {
             string url = baseUrl.Trim().TrimEnd('/');
@@ -44,18 +35,18 @@ namespace WebRTCStreamPackage.Runtime.Internal
 
             webSocket = new WebSocket($"{url}/signaling");
 
-            webSocket.OnOpen += () => OnOpen?.Invoke();
+            webSocket.OnOpen += () => { if (!_disposed) OnOpen?.Invoke(); };
             webSocket.OnMessage += bytes =>
             {
+                if (_disposed) return;
                 string json = System.Text.Encoding.UTF8.GetString(bytes);
                 lock (_queueLock) { _msgQueue.Enqueue(json); }
             };
+            webSocket.OnError += e => { if (!_disposed) OnError?.Invoke(e); };
+            webSocket.OnClose += _ => { if (!_disposed) OnClosed?.Invoke(); };
 
-            webSocket.OnError += e => OnError?.Invoke(e);
-            webSocket.OnClose += _ => OnClosed?.Invoke();
-
-            webSocket.Connect();
-            Debug.Log("Connected");
+            var connectTask = webSocket.Connect(); // completes when the socket closes; failures surface via OnError/OnClose
+            _ = connectTask.ContinueWith(t => { if (t.IsFaulted && !_disposed) lock (_queueLock) { _msgQueue.Enqueue("{\"type\":\"__connect_failed\"}"); } });
             yield return null;
         }
 
@@ -84,10 +75,11 @@ namespace WebRTCStreamPackage.Runtime.Internal
                 sdpMLineIndex = sdpMLineIndex
             }));
 
-
         public async Task Close()
         {
-            if (webSocket != null) await webSocket.Close();
+            _disposed = true;
+            try { if (webSocket != null) await webSocket.Close(); }
+            catch (Exception) { /* never connected / already closed */ }
         }
 
         private void Send(string json)
@@ -97,6 +89,7 @@ namespace WebRTCStreamPackage.Runtime.Internal
 
         private void Route(string json)
         {
+            if (_disposed) return;
             var msg = JsonUtility.FromJson<BaseMsg>(json);
             if (msg == null) return;
 
@@ -111,6 +104,12 @@ namespace WebRTCStreamPackage.Runtime.Internal
                 case "ice_candidate":
                     var ice = JsonUtility.FromJson<IceMsg>(json);
                     OnIce?.Invoke(ice.candidate, ice.sdpMid, ice.sdpMLineIndex);
+                    break;
+                case "viewer_left":
+                    OnViewerLeft?.Invoke();
+                    break;
+                case "__connect_failed":
+                    OnError?.Invoke("Could not reach the signaling server.");
                     break;
             }
         }

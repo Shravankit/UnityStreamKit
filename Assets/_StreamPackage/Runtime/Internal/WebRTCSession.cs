@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Linq;
 using UnityEngine;
 using Unity.WebRTC;
 
@@ -8,7 +9,8 @@ namespace WebRTCStreamSDK.Internal
     /// <summary>
     /// Wraps RTCPeerConnection creation, offer/answer exchange and bitrate control.
     /// Needs a MonoBehaviour "runner" purely to host coroutines.
-    /// CHANGE vs original: accepts the browser's unreliable "control" data channel (UDP-like).
+    /// Prefers H.264 so that hardware encoding can be used where supported.
+    /// Accepts the browser's "control" data channel.
     /// </summary>
     internal class WebRTCSession
     {
@@ -22,6 +24,7 @@ namespace WebRTCStreamSDK.Internal
         private RTCPeerConnection _pc;
         private RTCDataChannel _dataChannel;
         private RTCDataChannel _controlChannel; // opened by the browser dashboard
+        public bool UdpOnly { get; set; }
 
         public bool IsDataChannelOpen => _dataChannel != null && _dataChannel.ReadyState == RTCDataChannelState.Open;
 
@@ -43,6 +46,7 @@ namespace WebRTCStreamSDK.Internal
         public void AddRemoteIce(string candidate, string sdpMid, int sdpMLineIndex)
         {
             if (_pc == null) return;
+            if (UdpOnly && !IsUdpCandidate(candidate)) return;
             _pc.AddIceCandidate(new RTCIceCandidate(new RTCIceCandidateInit
             {
                 candidate = candidate,
@@ -67,6 +71,12 @@ namespace WebRTCStreamSDK.Internal
             _pc = null;
         }
 
+        private static bool IsUdpCandidate(string candidate)
+        {
+            return !string.IsNullOrEmpty(candidate) &&
+                candidate.IndexOf(" UDP ", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         // NOTE: RTCSessionDescriptionAsyncOperation / RTCSetSessionDescriptionAsyncOperation
         // do NOT implement GetAwaiter() — always "yield return", never "await".
         private IEnumerator CreateOfferRoutine(MediaStream stream, string[] stunServers, int bitrateKbps, int targetFPS, Action<string> onOfferReady)
@@ -75,39 +85,43 @@ namespace WebRTCStreamSDK.Internal
             {
                 iceServers = new[] { new RTCIceServer { urls = stunServers } }
             };
-            _pc = new RTCPeerConnection(ref config);
+            var pc = new RTCPeerConnection(ref config);
+            _pc = pc;
 
-            _pc.OnIceCandidate = candidate =>
+            pc.OnIceCandidate = candidate =>
             {
                 if (candidate == null || string.IsNullOrEmpty(candidate.Candidate)) return;
+                if (UdpOnly && !IsUdpCandidate(candidate.Candidate)) return;
                 OnIceCandidate?.Invoke(candidate);
             };
-            _pc.OnConnectionStateChange = state => OnConnectionStateChange?.Invoke(state);
+            pc.OnConnectionStateChange = state => OnConnectionStateChange?.Invoke(state);
 
-            // NEW: the browser opens an unreliable/unordered "control" channel on the live connection.
+            // The browser opens a "control" channel on the live connection.
             // Its messages use the same JSON as the telemetry channel, so they go to the same handler.
-            _pc.OnDataChannel = channel =>
+            pc.OnDataChannel = channel =>
             {
                 if (channel.Label != "control") return;
                 _controlChannel = channel;
                 channel.OnMessage = bytes => OnDataChannelMessage?.Invoke(System.Text.Encoding.UTF8.GetString(bytes));
             };
 
-            // Per-player control/telemetry channel, negotiated as part of the initial offer —
-            // must be created before CreateOffer() so it's included in the SDP.
-            _dataChannel = _pc.CreateDataChannel("telemetry");
+            // Per-player control/telemetry channel. Must be created before CreateOffer()
+            // so it's included in the SDP.
+            _dataChannel = pc.CreateDataChannel("telemetry");
             _dataChannel.OnOpen += () => OnDataChannelOpen?.Invoke();
             _dataChannel.OnClose += () => OnDataChannelClose?.Invoke();
             _dataChannel.OnMessage += bytes => OnDataChannelMessage?.Invoke(System.Text.Encoding.UTF8.GetString(bytes));
 
             foreach (var track in stream.GetTracks())
             {
-                RTCRtpSender sender = _pc.AddTrack(track, stream);
-                _runner.StartCoroutine(SetBitrateRoutine(sender, bitrateKbps, targetFPS));
+                RTCRtpSender sender = pc.AddTrack(track, stream);
+                if (track.Kind == TrackKind.Video) PreferH264(pc, sender);
+                _runner.StartCoroutine(SetBitrateRoutine(pc, sender, bitrateKbps, targetFPS));
             }
 
-            RTCSessionDescriptionAsyncOperation offerOp = _pc.CreateOffer();
+            RTCSessionDescriptionAsyncOperation offerOp = pc.CreateOffer();
             yield return offerOp;
+            if (_pc != pc) yield break; // disposed while waiting
             if (offerOp.IsError)
             {
                 Debug.LogError($"[WebRTCStreamSDK] CreateOffer failed: {offerOp.Error.message}");
@@ -115,8 +129,9 @@ namespace WebRTCStreamSDK.Internal
             }
 
             RTCSessionDescription offerDesc = offerOp.Desc;
-            RTCSetSessionDescriptionAsyncOperation setLocalOp = _pc.SetLocalDescription(ref offerDesc);
+            RTCSetSessionDescriptionAsyncOperation setLocalOp = pc.SetLocalDescription(ref offerDesc);
             yield return setLocalOp;
+            if (_pc != pc) yield break;
             if (setLocalOp.IsError)
             {
                 Debug.LogError($"[WebRTCStreamSDK] SetLocalDescription failed: {setLocalOp.Error.message}");
@@ -124,6 +139,28 @@ namespace WebRTCStreamSDK.Internal
             }
 
             onOfferReady?.Invoke(offerDesc.sdp);
+        }
+
+        // Must run before CreateOffer().
+        private static void PreferH264(RTCPeerConnection pc, RTCRtpSender sender)
+        {
+            var codecs = RTCRtpSender.GetCapabilities(TrackKind.Video).codecs;
+            var h264 = codecs.Where(c => c.mimeType == "video/H264").ToArray();
+            if (h264.Length == 0)
+            {
+                Debug.LogWarning("[WebRTCStreamSDK] H.264 unavailable, using default codecs.");
+                return;
+            }
+
+            // Keep the retransmission and error-correction entries
+            var helpers = codecs.Where(c => c.mimeType == "video/rtx" ||
+                                            c.mimeType == "video/red" ||
+                                            c.mimeType == "video/ulpfec");
+
+            var transceiver = pc.GetTransceivers().First(t => t.Sender == sender);
+            var error = transceiver.SetCodecPreferences(h264.Concat(helpers).ToArray());
+            if (error != RTCErrorType.None)
+                Debug.LogWarning($"[WebRTCStreamSDK] SetCodecPreferences failed: {error}");
         }
 
         private IEnumerator SetRemoteAnswerRoutine(string sdp)
@@ -140,9 +177,10 @@ namespace WebRTCStreamSDK.Internal
 
         // NOTE: sender.SetParameters() returns an RTCError *struct* —
         // compare error.errorType to RTCErrorType.None, never the struct itself.
-        private IEnumerator SetBitrateRoutine(RTCRtpSender sender, int bitrateKbps, int targetFPS)
+        private IEnumerator SetBitrateRoutine(RTCPeerConnection pc, RTCRtpSender sender, int bitrateKbps, int targetFPS)
         {
             yield return new WaitForSeconds(0.5f);
+            if (_pc != pc) yield break;
 
             RTCRtpSendParameters parameters = sender.GetParameters();
             if (parameters.encodings == null || parameters.encodings.Length == 0) yield break;

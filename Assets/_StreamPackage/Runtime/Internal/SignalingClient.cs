@@ -1,6 +1,6 @@
 using System;
 using UnityEngine;
-using NativeWebSocket;
+using WebRTCStreamSDK.Internal.NativeWebSocket;
 using System.Collections;
 using System.Threading.Tasks;
 using System.Collections.Generic;

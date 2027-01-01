@@ -14,7 +14,6 @@ namespace WebRTCStreamSDK.Editor
         private static readonly (string id, string source)[] Required =
         {
             ("com.unity.webrtc", "com.unity.webrtc"),
-            ("com.endel.nativewebsocket", "https://github.com/endel/NativeWebSocket.git#upm"),
         };
 
         private static ListRequest _listRequest;

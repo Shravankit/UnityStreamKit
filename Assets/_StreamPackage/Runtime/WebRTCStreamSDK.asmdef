@@ -2,8 +2,7 @@
 	"name": "WebRTCStreamSDK",
 	"rootNamespace": "WebRTCStreamSDK",
     "references": [
-        "Unity.WebRTC",
-        "endel.nativewebsocket"
+        "Unity.WebRTC"
     ],
 	"includePlatforms": [],
     "excludePlatforms": [],

@@ -80,6 +80,11 @@ namespace WebRTCStream
                         onSent?.Invoke();
                         yield break;
                     }
+                    if (req.responseCode == 401) // the login expired: retrying cannot help
+                    {
+                        Fail("Log in again to save results");
+                        yield break;
+                    }
                     error = $"{req.responseCode} {req.error}";
                 }
                 if (attempt < maxAttempts) yield return new WaitForSecondsRealtime(retryDelaySeconds);

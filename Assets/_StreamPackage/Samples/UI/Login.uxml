@@ -1,6 +1,7 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements">
     <ui:VisualElement name="login-panel">
         <ui:Label text="Driving Simulator" />
+        <ui:TextField name="server-field" label="Server address" />
         <ui:TextField name="username-field" label="Username" />
         <ui:TextField name="password-field" label="Password" />
         <ui:Label name="error-label" />

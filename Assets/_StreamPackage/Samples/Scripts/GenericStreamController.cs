@@ -48,6 +48,7 @@ namespace WebRTCStream
                 streamSDK.OnConnected += HandleConnected;
                 streamSDK.OnDisconnected += HandleDisconnected;
                 streamSDK.OnError += HandleError;
+                streamSDK.OnServerError += HandleServerError;
             }
 
             if (autoStartOnEnable) StartCoroutine(AutoStartNextFrame());
@@ -63,6 +64,7 @@ namespace WebRTCStream
                 streamSDK.OnConnected -= HandleConnected;
                 streamSDK.OnDisconnected -= HandleDisconnected;
                 streamSDK.OnError -= HandleError;
+                streamSDK.OnServerError -= HandleServerError;
             }
         }
 
@@ -74,6 +76,7 @@ namespace WebRTCStream
                 streamSDK.OnConnected -= HandleConnected;
                 streamSDK.OnDisconnected -= HandleDisconnected;
                 streamSDK.OnError -= HandleError;
+                streamSDK.OnServerError -= HandleServerError;
             }
 
             streamSDK = sdk;
@@ -84,6 +87,7 @@ namespace WebRTCStream
                 streamSDK.OnConnected += HandleConnected;
                 streamSDK.OnDisconnected += HandleDisconnected;
                 streamSDK.OnError += HandleError;
+                streamSDK.OnServerError += HandleServerError;
             }
         }
 
@@ -149,6 +153,13 @@ namespace WebRTCStream
 
         private void HandleError(string message)
         {
+            onError?.Invoke(message);
+        }
+
+        // The server rejected this player: do not auto-reconnect, the same login would be rejected again.
+        private void HandleServerError(string message)
+        {
+            StopStream();
             onError?.Invoke(message);
         }
 

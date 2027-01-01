@@ -16,6 +16,7 @@ namespace WebRTCStreamPackage.Runtime.Internal
         public event Action<string, string, int> OnIce;
         public event Action OnViewerLeft;      // the dashboard viewer went away: send a fresh offer
         public event Action<string> OnLaunch;  // the instructor asked this player to load a scene
+        public event Action<string> OnServerError; // the server rejected us ("error" message): final, do not reconnect
         public event Action<string> OnError;
         public event Action OnClosed;
 
@@ -31,8 +32,12 @@ namespace WebRTCStreamPackage.Runtime.Internal
 
         public IEnumerator Connect(string baseUrl)
         {
-            string url = baseUrl.Trim().TrimEnd('/');
-            if (!url.Contains("://")) url = "ws://" + url;
+            // http(s) addresses become ws(s)
+            if (!StreamConfig.TryParseServerAddress(baseUrl, out string url))
+            {
+                OnError?.Invoke($"'{baseUrl}' is not a valid server address.");
+                yield break;
+            }
 
             webSocket = new WebSocket($"{url}/signaling");
 
@@ -44,7 +49,13 @@ namespace WebRTCStreamPackage.Runtime.Internal
                 lock (_queueLock) { _msgQueue.Enqueue(json); }
             };
             webSocket.OnError += e => { if (!_disposed) OnError?.Invoke(e); };
-            webSocket.OnClose += _ => { if (!_disposed) OnClosed?.Invoke(); };
+            webSocket.OnClose += _ =>
+            {
+                // The close can be reported before the last messages are dispatched. Handle those first, otherwise an
+                // "error" sent just before closing is lost and looks like a network drop.
+                if (!_disposed) Tick();
+                if (!_disposed) OnClosed?.Invoke();
+            };
 
             var connectTask = webSocket.Connect(); // completes when the socket closes; failures surface via OnError/OnClose
             _ = connectTask.ContinueWith(t => { if (t.IsFaulted && !_disposed) lock (_queueLock) { _msgQueue.Enqueue("{\"type\":\"__connect_failed\"}"); } });
@@ -123,6 +134,9 @@ namespace WebRTCStreamPackage.Runtime.Internal
                     break;
                 case "launch":
                     OnLaunch?.Invoke(JsonUtility.FromJson<LaunchMsg>(json).scene);
+                    break;
+                case "error":
+                    OnServerError?.Invoke(JsonUtility.FromJson<ErrorMsg>(json).message);
                     break;
                 case "__connect_failed":
                     OnError?.Invoke("Could not reach the signaling server.");

@@ -41,6 +41,7 @@ namespace WebRTCStream
         private bool _launching;
         private bool _wasConnected;
         private string _launchScene = "";
+        private string _notice = ""; // why the last launch failed
 
         private void Awake()
         {
@@ -52,6 +53,7 @@ namespace WebRTCStream
             if (_sdk == null) return;
             _sdk.OnServerConnectionChanged -= HandleConnection;
             _sdk.OnLaunchRequested -= HandleLaunch;
+            _sdk.OnLaunchFailed -= HandleLaunchFailed;
             if (_readyButton != null) _readyButton.clicked -= ToggleReady;
         }
 
@@ -62,15 +64,18 @@ namespace WebRTCStream
             if (_sdk == null) { SetStatus("No StreamSDK in the scene."); return; }
             if (_waiting) return;
             _waiting = true;
+            _notice = "";
 
             if (!string.IsNullOrEmpty(playerName)) _sdk.SetPlayerName(playerName); // before EnterLobby
 
             _sdk.OnServerConnectionChanged += HandleConnection;
             _sdk.OnLaunchRequested += HandleLaunch;
+            _sdk.OnLaunchFailed += HandleLaunchFailed;
 
             BindUi();
             _sdk.EnterLobby(configOverride);
-            _sdk.SetState(StreamSDK.StateWaiting);
+            if (_sdk.IsStreaming) _sdk.StopStreaming(); // came back from an exercise; stays in the lobby
+            _sdk.SetState(StreamSDK.StateWaiting, "");
             _wasConnected = _sdk.IsServerConnected;
 
             onWaitingStarted?.Invoke();
@@ -83,6 +88,7 @@ namespace WebRTCStream
         public void SetReady(bool ready)
         {
             if (_sdk == null || !_waiting || _launching || _sdk.IsStreaming) return;
+            _notice = "";
             _sdk.SetState(ready ? StreamSDK.StateReady : StreamSDK.StateWaiting);
             onReadyChanged?.Invoke(ready);
             Refresh();
@@ -104,8 +110,18 @@ namespace WebRTCStream
             Refresh();
         }
 
+        private void HandleLaunchFailed(string reason)
+        {
+            _launching = false;
+            _notice = reason;
+            Refresh();
+        }
+
         private void HandleLaunch(string scene)
         {
+            // SceneLauncher may have handled this request before us and already given up.
+            if (_sdk.State != StreamSDK.StateLaunching) return;
+            _notice = "";
             _launching = true;
             _launchScene = string.IsNullOrWhiteSpace(scene) ? "the exercise" : scene;
             onLaunching?.Invoke(_launchScene);
@@ -131,6 +147,7 @@ namespace WebRTCStream
             if (_launching) text = $"The instructor is starting {_launchScene}…";
             else if (!_sdk.IsServerConnected)
                 text = _wasConnected ? "Connection lost. Reconnecting…" : "Connecting to the instructor…";
+            else if (_notice.Length > 0) text = _notice;
             else if (IsReady) text = "You are ready. Waiting for the instructor to start…";
             else text = "Waiting for the instructor to start…";
 
@@ -161,6 +178,7 @@ namespace WebRTCStream
             {
                 _sdk.OnServerConnectionChanged -= HandleConnection;
                 _sdk.OnLaunchRequested -= HandleLaunch;
+                _sdk.OnLaunchFailed -= HandleLaunchFailed;
                 _sdk.LeaveLobby();
             }
             if (_readyButton != null) { _readyButton.clicked -= ToggleReady; _readyButton = null; }

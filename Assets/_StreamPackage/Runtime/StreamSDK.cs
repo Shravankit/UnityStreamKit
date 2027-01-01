@@ -49,6 +49,15 @@ namespace WebRTCStreamSDK
         /// <summary>The instructor asked this player to load a scene (argument = scene name, may be empty).</summary>
         public event Action<string> OnLaunchRequested;
 
+        /// <summary>
+        /// The server rejected this player (argument = its message), e.g. because the login expired. Streaming and the
+        /// lobby have already been stopped and the token cleared; the player has to log in again.
+        /// </summary>
+        public event Action<string> OnServerError;
+
+        /// <summary>A launch could not be carried out (argument = reason to show the player).</summary>
+        public event Action<string> OnLaunchFailed;
+
         /// <summary>True when the signaling server accepted this player's registration, false when that is lost.</summary>
         public event Action<bool> OnServerConnectionChanged;
 
@@ -66,6 +75,8 @@ namespace WebRTCStreamSDK
         public string PlayerName { get; private set; }
         /// <summary>http(s) base URL of the dashboard server, for REST calls such as results.</summary>
         public string HttpBaseUrl { get; private set; }
+        /// <summary>Message of the last OnServerError, until the next EnterLobby(). Lets a lobby scene that loads afterwards show it.</summary>
+        public string LastServerError { get; private set; }
         public string State => _state;
         public string CurrentScene => _scene;
         public bool IsRemoteControlEnabled { get; private set; }
@@ -76,6 +87,8 @@ namespace WebRTCStreamSDK
         private WebRTCSession _session;
         private Camera _streamCamera;
         private RenderTexture _previousTarget;
+        private bool _previousEnabled;
+        private Camera _ownedCamera; // created for this stream, destroyed when it stops
         private RenderTexture _rt;
         private MediaStream _mediaStream;
         private VideoStreamTrack _videoTrack;
@@ -91,6 +104,8 @@ namespace WebRTCStreamSDK
         private string _stateBeforeLaunch = StateWaiting;
         private string _scene = "";
 
+        private string _serverAddress; // ws(s) base URL from SetServerAddress(); wins over every StreamConfig
+
         //player name
         /// <summary>Login token from the backend; sent when registering so the server knows who this player is.</summary>
         public string AuthToken { get; private set; }
@@ -105,6 +120,24 @@ namespace WebRTCStreamSDK
             PlayerName = name;
         }
         //.....
+
+        /// <summary>
+        /// Use this server for both REST and signaling instead of the address in the StreamConfig, e.g. "192.168.0.22",
+        /// "192.168.0.22:8090", "http://192.168.0.22:8090". Null or empty goes back to the config.
+        /// Returns false, changing nothing, when the text is not a valid address.
+        /// </summary>
+        public bool SetServerAddress(string address)
+        {
+            string parsed = null;
+            if (!string.IsNullOrWhiteSpace(address) && !StreamConfig.TryParseServerAddress(address, out parsed)) return false;
+            if (parsed == _serverAddress) return true;
+
+            _serverAddress = parsed;
+            if (parsed != null) HttpBaseUrl = StreamConfig.ToHttpUrl(parsed);
+            else if (config != null) HttpBaseUrl = config.HttpUrl;
+            _needRetry = true; // if already connected, reconnect to the new address
+            return true;
+        }
 
         private void Awake()
         {
@@ -124,7 +157,7 @@ namespace WebRTCStreamSDK
 
             if (Instance == null) Instance = this;
             _all.Add(this);
-            if (config != null) HttpBaseUrl = config.HttpUrl;
+            if (config != null && _serverAddress == null) HttpBaseUrl = config.HttpUrl;
         }
 
         private void Update() => _signaling?.Tick();
@@ -148,6 +181,7 @@ namespace WebRTCStreamSDK
             if (cfg == null) return;
 
             _lobbyRequested = true;
+            LastServerError = null;
             IsRemoteControlEnabled = cfg.allowRemoteControl;
             if (_networkRoutine == null) _networkRoutine = StartCoroutine(NetworkRoutine(cfg));
         }
@@ -169,11 +203,15 @@ namespace WebRTCStreamSDK
         }
 
         /// <summary>Call when a launch request cannot be carried out; restores the state from before it.</summary>
-        public void CancelLaunch()
+        public void CancelLaunch() => CancelLaunch(null);
+
+        /// <summary>Like CancelLaunch(), and raises OnLaunchFailed with a reason to show the player.</summary>
+        public void CancelLaunch(string reason)
         {
             if (_state != StateLaunching) return;
             _state = _stateBeforeLaunch;
             PushState();
+            if (!string.IsNullOrEmpty(reason)) OnLaunchFailed?.Invoke(reason);
         }
 
         private void PushState()
@@ -183,6 +221,10 @@ namespace WebRTCStreamSDK
 
         // ------------------------------------------------------------------ streaming
 
+        /// <summary>
+        /// Stream a camera. It renders into a texture while streaming, so a camera the player is looking through
+        /// (the main camera, or the only one on screen) is not used itself: a copy of it is streamed instead.
+        /// </summary>
         public void StartStreaming(Camera streamCamera, StreamConfig overrideConfig = null)
         {
             if (IsStreaming) { Debug.LogWarning("[WebRTCStreamSDK] Already streaming."); return; }
@@ -222,7 +264,13 @@ namespace WebRTCStreamSDK
             _mediaStream?.Dispose(); _mediaStream = null;
             ReleaseUpdateLoop();
 
-            if (_streamCamera != null) _streamCamera.targetTexture = _previousTarget;
+            if (_streamCamera != null)
+            {
+                _streamCamera.enabled = _previousEnabled; // before the texture goes, so it never draws to the screen
+                _streamCamera.targetTexture = _previousTarget;
+            }
+            if (_ownedCamera != null) Destroy(_ownedCamera.gameObject);
+            _ownedCamera = null;
             _streamCamera = null;
             _previousTarget = null;
 
@@ -249,6 +297,9 @@ namespace WebRTCStreamSDK
 
         public void UnregisterTelemetryProvider(IStreamTelemetryProvider provider) => _telemetryProviders.Remove(provider);
 
+        /// <summary>True while a website is connected and can receive data. Remote.Send() is the easy way to send some.</summary>
+        public bool CanSendData => _session != null && _session.IsDataChannelOpen;
+
         public void SendControl(string target, string value)
         {
             var packet = new ControlPacket { type = "control", target = target, value = value };
@@ -263,7 +314,7 @@ namespace WebRTCStreamSDK
         {
             var cfg = overrideConfig != null ? overrideConfig : config;
             if (cfg == null) { RaiseError("No StreamConfig assigned."); return null; }
-            HttpBaseUrl = cfg.HttpUrl;
+            HttpBaseUrl = _serverAddress != null ? StreamConfig.ToHttpUrl(_serverAddress) : cfg.HttpUrl;
             ResolvePlayerName(cfg);
             return cfg;
         }
@@ -301,13 +352,27 @@ namespace WebRTCStreamSDK
             _rt = new RenderTexture(cfg.captureWidth, cfg.captureHeight, 24, format) { antiAliasing = 1 };
             _rt.Create();
 
+            if (IsPlayersView(streamCamera)) streamCamera = _ownedCamera = StreamCameraFollower.Create(streamCamera);
+
             _streamCamera = streamCamera;
             _previousTarget = streamCamera.targetTexture;
+            _previousEnabled = streamCamera.enabled;
             streamCamera.targetTexture = _rt;
+            streamCamera.enabled = true;
 
             _videoTrack = new VideoStreamTrack(_rt);
             _mediaStream = new MediaStream();
             _mediaStream.AddTrack(_videoTrack);
+        }
+
+        // True if taking this camera away would leave the player with a black screen.
+        private static bool IsPlayersView(Camera cam)
+        {
+            if (cam.CompareTag("MainCamera")) return true;
+            if (!cam.isActiveAndEnabled || cam.targetTexture != null) return false;
+            foreach (var other in Camera.allCameras)
+                if (other != cam && other.targetTexture == null) return false;
+            return true;
         }
 
         // Network part (signaling + peer connection) runs while the lobby is requested OR we are streaming,
@@ -385,6 +450,7 @@ namespace WebRTCStreamSDK
                 _state = StateLaunching;
                 OnLaunchRequested.Invoke(scene);
             };
+            sig.OnServerError += message => { if (_signaling == sig) HandleServerError(message); };
             sig.OnError += err =>
             {
                 if (_signaling != sig) return;
@@ -393,7 +459,20 @@ namespace WebRTCStreamSDK
             };
             sig.OnClosed += () => { if (_signaling == sig) _needRetry = true; };
 
-            StartCoroutine(sig.Connect(cfg));
+            StartCoroutine(sig.Connect(_serverAddress ?? cfg.ResolvedUrl));
+        }
+
+        // Any "error" from the server is final: retrying with the same token would be rejected forever.
+        private void HandleServerError(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) message = "The server refused the connection.";
+            Debug.LogWarning($"[WebRTCStreamSDK] Server error: {message}");
+
+            SetAuthToken(null);
+            LeaveLobby(); // also stops streaming
+            _state = StateWaiting;
+            LastServerError = message;
+            OnServerError?.Invoke(message);
         }
 
         private void StopNetwork()
@@ -489,6 +568,9 @@ namespace WebRTCStreamSDK
                 return;
             }
 
+            bool handled = Remote.Dispatch(packet.target, packet.value);
+            if (!handled && OnControlReceived == null)
+                Debug.LogWarning($"[WebRTCStreamSDK] Received '{packet.target}' but nothing listens to it. Use Remote.On(\"{packet.target}\", ...).");
             OnControlReceived?.Invoke(new ControlCommand { target = packet.target, value = packet.value });
         }
 

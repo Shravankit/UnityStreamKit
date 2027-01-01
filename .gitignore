@@ -79,6 +79,7 @@ sysinfo.txt
 *.app
 *.exe
 *.dll
+!/Packages/com.unity.webrtc/Runtime/Plugins/x86_64/webrtc.dll
 *.pdb
 *.zip
 

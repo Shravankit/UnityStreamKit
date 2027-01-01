@@ -17,12 +17,11 @@ namespace WebRTCStream
 
         [SerializeField] private StreamSDK streamSDK;
 
-        public string Username { get; private set; }
+        public string Username => Sdk != null && !string.IsNullOrEmpty(Sdk.AuthToken) ? Sdk.PlayerName : null;
 
-        private void Awake()
-        {
-            if (streamSDK == null) streamSDK = StreamSDK.Instance;
-        }
+        // When the lobby scene is loaded again, streamSDK points at a duplicate that destroys itself,
+        // so the live instance always wins over the inspector reference.
+        private StreamSDK Sdk => StreamSDK.Instance != null ? StreamSDK.Instance : streamSDK;
 
         /// <param name="done">(success, username or error message)</param>
         public void Login(string username, string password, Action<bool, string> done) =>
@@ -33,29 +32,41 @@ namespace WebRTCStream
 
         public void Logout()
         {
-            if (streamSDK != null && !string.IsNullOrEmpty(streamSDK.AuthToken))
-                StartCoroutine(LogoutCall(streamSDK.HttpBaseUrl, streamSDK.AuthToken));
-            if (streamSDK != null) streamSDK.SetAuthToken(null);
-            Username = null;
+            var sdk = Sdk;
+            if (sdk == null || string.IsNullOrEmpty(sdk.AuthToken)) return;
+            StartCoroutine(LogoutCall(sdk.HttpBaseUrl, sdk.AuthToken));
+            sdk.SetAuthToken(null);
         }
 
         private IEnumerator Call(string action, string username, string password, Action<bool, string> done)
         {
-            if (streamSDK == null) streamSDK = StreamSDK.Instance;
-            if (streamSDK == null || string.IsNullOrEmpty(streamSDK.HttpBaseUrl))
+            var sdk = Sdk;
+            if (sdk == null || string.IsNullOrEmpty(sdk.HttpBaseUrl))
             {
                 done?.Invoke(false, "StreamSDK or server address is missing.");
                 yield break;
             }
 
             var body = JsonUtility.ToJson(new Creds { username = (username ?? "").Trim(), password = password });
-            using (var req = new UnityWebRequest($"{streamSDK.HttpBaseUrl}/api/auth/{action}", "POST"))
+            using (var req = new UnityWebRequest($"{sdk.HttpBaseUrl}/api/auth/{action}", "POST"))
             {
                 req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type", "application/json");
                 req.timeout = 10;
-                yield return req.SendWebRequest();
+
+                // Sending can throw (e.g. when Player Settings block plain HTTP); the caller must still get an answer.
+                UnityWebRequestAsyncOperation sending = null;
+                string sendError = null;
+                try { sending = req.SendWebRequest(); }
+                catch (Exception e) { sendError = e.Message; }
+                if (sendError != null)
+                {
+                    Debug.LogWarning($"[AuthClient] {sendError}");
+                    done?.Invoke(false, $"Could not contact the server: {sendError}");
+                    yield break;
+                }
+                yield return sending;
 
                 AuthReply reply = null;
                 try { reply = JsonUtility.FromJson<AuthReply>(req.downloadHandler.text); } catch { /* not JSON */ }
@@ -63,10 +74,9 @@ namespace WebRTCStream
                 if (req.result == UnityWebRequest.Result.Success && reply != null &&
                     !string.IsNullOrEmpty(reply.token) && reply.user != null)
                 {
-                    Username = reply.user.username;
-                    streamSDK.SetAuthToken(reply.token);
-                    streamSDK.SetPlayerName(Username);
-                    done?.Invoke(true, Username);
+                    sdk.SetAuthToken(reply.token);
+                    sdk.SetPlayerName(reply.user.username);
+                    done?.Invoke(true, reply.user.username);
                 }
                 else
                 {

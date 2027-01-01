@@ -23,13 +23,16 @@ namespace WebRTCStream
         [Tooltip("How long to wait for a camera to appear in the new scene.")]
         [SerializeField] private float cameraWaitSeconds = 3f;
 
-        [Tooltip("Testing: if the requested scene is not in the build (or is the current scene), stream the CURRENT scene instead of failing.")]
-        [SerializeField] private bool streamCurrentSceneIfMissing = true;
+        [Tooltip("Testing: if the requested scene is not in the build, stream the CURRENT scene instead of failing. Leave off for normal use.")]
+        [SerializeField] private bool streamCurrentSceneIfMissing = false;
 
         /// <summary>Fires after the scene is loaded (and streaming started, if enabled).</summary>
         public event Action<string> OnSceneLoaded;
 
+        private const string SceneMissingMessage = "This scene is not installed";
+
         private bool _loading;
+        private int _lobbyBuildIndex = -1; // the scene the first launch was made from
 
         private void Awake()
         {
@@ -45,11 +48,26 @@ namespace WebRTCStream
                 Debug.LogWarning("[SceneLauncher] Put this on the same root object as StreamSDK, otherwise it is destroyed by the scene change it triggers.");
 
             streamSDK.OnLaunchRequested += Launch;
+            streamSDK.OnServerError += HandleServerError;
         }
 
         private void OnDisable()
         {
-            if (streamSDK != null) streamSDK.OnLaunchRequested -= Launch;
+            if (streamSDK == null) return;
+            streamSDK.OnLaunchRequested -= Launch;
+            streamSDK.OnServerError -= HandleServerError;
+        }
+
+        // The server rejected this player during an exercise: only the lobby scene has the login panel.
+        private void HandleServerError(string message)
+        {
+            if (!_loading) ReturnToLobby(); // otherwise LoadRoutine notices once the scene has loaded
+        }
+
+        private void ReturnToLobby()
+        {
+            if (_lobbyBuildIndex >= 0 && SceneManager.GetActiveScene().buildIndex != _lobbyBuildIndex)
+                SceneManager.LoadScene(_lobbyBuildIndex);
         }
 
         public void Launch(string scene)
@@ -74,6 +92,7 @@ namespace WebRTCStream
             _loading = true;
 
             string activeScene = SceneManager.GetActiveScene().name;
+            bool launchedFromLobby = streamSDK.IsInLobby;
 
             Debug.Log($"[SceneLauncher] Requested: {scene}");
 
@@ -84,8 +103,8 @@ namespace WebRTCStream
             {
                 if (!streamCurrentSceneIfMissing)
                 {
-                    streamSDK.CancelLaunch();
                     _loading = false;
+                    streamSDK.CancelLaunch(SceneMissingMessage);
                     yield break;
                 }
 
@@ -118,6 +137,9 @@ namespace WebRTCStream
                     $"[SceneLauncher] Loading Build Index: {buildIndex}"
                 );
 
+                if (_lobbyBuildIndex < 0)
+                    _lobbyBuildIndex = SceneManager.GetActiveScene().buildIndex;
+
                 AsyncOperation operation =
                     SceneManager.LoadSceneAsync(
                         buildIndex,
@@ -142,6 +164,14 @@ namespace WebRTCStream
                     $"[SceneLauncher] Active Scene: " +
                     SceneManager.GetActiveScene().name
                 );
+            }
+
+            // Logged out or rejected by the server while loading: do not start a stream without a login.
+            if (launchedFromLobby && !streamSDK.IsInLobby)
+            {
+                _loading = false;
+                ReturnToLobby();
+                yield break;
             }
 
             // Find streaming camera
@@ -230,11 +260,12 @@ namespace WebRTCStream
         }
 
 
-        // Camera tagged MainCamera, otherwise the first enabled camera.
+        // The StreamCameraMarker camera, otherwise the main camera, otherwise the first enabled camera.
+        // StreamSDK streams a copy of the player's own camera, so the last two do not black out the screen.
         private static Camera FindStreamCamera()
         {
             var marked = StreamCameraMarker.NewCamera;
-            if (marked != null && marked.enabled) return marked;
+            if (marked != null) return marked; // disabled until it streams
             var main = Camera.main;
             if (main != null && main.enabled) return main;
             var all = Camera.allCameras;

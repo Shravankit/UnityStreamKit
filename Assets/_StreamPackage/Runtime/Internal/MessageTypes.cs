@@ -29,6 +29,8 @@ namespace WebRTCStreamPackage.Runtime.Internal
         public bool streaming;    // false makes the server drop the player's stale offer
     }
 
+    [Serializable] internal class ErrorMsg { public string type; public string message; }
+
     [Serializable] internal class LaunchMsg { public string type; public string playerId; public string scene; }
 
     [Serializable]

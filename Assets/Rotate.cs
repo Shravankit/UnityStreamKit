@@ -1,13 +1,11 @@
 using UnityEngine;
-using WebRTCStream;
+using WebRTCStreamSDK;
 
 public class Rotate : MonoBehaviour
 {
     [SerializeField] private Transform target;
 
-    [Header("Remote control (optional)")]
-    [SerializeField] private GenericControlReceiver controlReceiver;
-    [Tooltip("The control command's \"target\" string this listens for, e.g. from the dashboard's Send Control form.")]
+    [Tooltip("The name the website sends, with the degrees as plain text, e.g. 45.")]
     [SerializeField] private string controlTarget = "rotate";
 
     private void Awake()
@@ -15,17 +13,8 @@ public class Rotate : MonoBehaviour
         if (target == null) target = transform;
     }
 
-    private void OnEnable()
-    {
-        if (controlReceiver != null)
-            controlReceiver.RegisterHandler(controlTarget, HandleRotateCommand);
-    }
-
-    private void OnDisable()
-    {
-        if (controlReceiver != null)
-            controlReceiver.UnregisterHandler(controlTarget, HandleRotateCommand);
-    }
+    private void OnEnable() => Remote.On<string>(controlTarget, HandleRotateCommand);
+    private void OnDisable() => Remote.Off<string>(controlTarget, HandleRotateCommand);
 
     /// <summary>Rotate by val degrees around Y. Safe to call directly from code too.</summary>
     public void RotateObject(int val)
@@ -33,8 +22,6 @@ public class Rotate : MonoBehaviour
         target.Rotate(0, val, 0);
     }
 
-    // GenericControlReceiver hands us a plain string value — parse it back
-    // into the int RotateObject expects.
     private void HandleRotateCommand(string value)
     {
         if (int.TryParse(value, out int val))

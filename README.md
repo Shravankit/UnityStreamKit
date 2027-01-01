@@ -25,6 +25,33 @@ https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.
 
 Replace `v1.1.5` with the release tag you want to install.
 
+## Exchange data with the website
+
+Weather, obstacles or anything else: you choose the name and the data. This works while a scene is streaming.
+
+```csharp
+using WebRTCStreamSDK;
+
+[Serializable] class WeatherData { public string type; public float intensity; }
+
+void OnEnable()  => Remote.On<WeatherData>("weather", OnWeather);
+void OnDisable() => Remote.Off<WeatherData>("weather", OnWeather);
+void OnWeather(WeatherData d) => SetWeather(d.type, d.intensity);
+
+Remote.Send("hit", new HitData { kind = "man", speed = 42 }); // Unity -> website
+```
+
+The website sends this on its `control` data channel, with the data as JSON text in `value`:
+
+```js
+controlChannel.send(JSON.stringify({
+  type: "control", target: "weather", value: JSON.stringify({ type: "rain", intensity: 0.8 })
+}));
+```
+
+Messages from Unity arrive in the same format on the `telemetry` data channel. See `WeatherExample.cs` and
+`ObstacleExample.cs` in `Assets/_StreamPackage/Samples/Scripts`.
+
 ## Publish a release
 
 1. Set the `version` in `Assets/_StreamPackage/package.json` to the release version.

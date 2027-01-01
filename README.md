@@ -20,10 +20,10 @@ Samples section.
 In Package Manager, choose **+ > Add package from git URL...** and enter:
 
 ```text
-https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.1.5
+https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.3.0
 ```
 
-Replace `v1.1.5` with the release tag you want to install.
+Replace `v1.3.0` with the release tag you want to install.
 
 ## Exchange data with the website
 
@@ -51,6 +51,10 @@ controlChannel.send(JSON.stringify({
 
 Messages from Unity arrive in the same format on the `telemetry` data channel. See `WeatherExample.cs` and
 `ObstacleExample.cs` in `Assets/_StreamPackage/Samples/Scripts`.
+
+## Feedback
+
+Found a bug or have an idea? [Send feedback](https://github.com/Shravankit/UnityStreamKit/issues/new) on GitHub.
 
 ## Publish a release
 

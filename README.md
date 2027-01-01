@@ -11,19 +11,25 @@ Download and extract the [latest WebRTC Stream SDK package](https://github.com/S
 In Unity, open **Window > Package Manager**, choose **+ > Add package from disk...**,
 and select the extracted `package.json`.
 
-The ZIP includes the SDK and the Streaming Demo sample. After installing, select
-**WebRTC Stream SDK** in Package Manager and import **Streaming Demo** from its
-Samples section.
-
 ### Install from Git
 
 In Package Manager, choose **+ > Add package from git URL...** and enter:
 
 ```text
-https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.3.0
+https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.3.1
 ```
 
-Replace `v1.3.0` with the release tag you want to install.
+Replace `v1.3.1` with the release tag you want to install.
+
+### Try the demo
+
+1. In Package Manager, select **WebRTC Stream SDK**, open **Samples** and click **Import** next to
+   **Lobby and Streaming Demo**. It is copied to `Assets/Samples`, where you can open and edit it.
+2. Choose **Tools > WebRTC Stream SDK > Set Up Demo**. This adds the demo scenes to the build list, allows
+   plain HTTP, turns on Run In Background and opens the Lobby scene.
+3. Press Play, enter your server address and log in.
+
+The demo scenes were made with URP. In other render pipelines the cube can appear pink; the SDK still works.
 
 ## Exchange data with the website
 
@@ -50,7 +56,7 @@ controlChannel.send(JSON.stringify({
 ```
 
 Messages from Unity arrive in the same format on the `telemetry` data channel. See `WeatherExample.cs` and
-`ObstacleExample.cs` in `Assets/_StreamPackage/Samples/Scripts`.
+`ObstacleExample.cs` in the demo.
 
 ## Feedback
 
@@ -59,7 +65,14 @@ Found a bug or have an idea? [Send feedback](https://github.com/Shravankit/Unity
 ## Publish a release
 
 1. Set the `version` in `Assets/_StreamPackage/package.json` to the release version.
-2. From the repository root, create the package ZIP. This keeps `package.json` at
+2. Edit the demo in `Assets/StreamingDemo`, then copy it into the package. This is what **Import** gives people:
+
+   ```powershell
+   Remove-Item -Recurse "Assets\_StreamPackage\Samples~\StreamingDemo\*"
+   Copy-Item -Recurse "Assets\StreamingDemo\*" "Assets\_StreamPackage\Samples~\StreamingDemo"
+   ```
+
+3. From the repository root, create the package ZIP. This keeps `package.json` at
    the archive root and includes the importable Streaming Demo:
 
    ```powershell
@@ -67,8 +80,8 @@ Found a bug or have an idea? [Send feedback](https://github.com/Shravankit/Unity
    Compress-Archive -Path "$package\package.json", "$package\Editor", "$package\Runtime", "$package\Samples~" -DestinationPath "WebRTCStreamSDK.zip" -Force
    ```
 
-3. Push the matching `vX.Y.Z` tag and create a GitHub Release for it.
-4. Upload `WebRTCStreamSDK.zip` as a release asset, then publish the release.
+4. Push the matching `vX.Y.Z` tag and create a GitHub Release for it.
+5. Upload `WebRTCStreamSDK.zip` as a release asset, then publish the release.
 
 The ZIP contains the package manifest, SDK, and `Samples~` demo at its root.
 The [latest download link](https://github.com/Shravankit/UnityStreamKit/releases/latest/download/WebRTCStreamSDK.zip)

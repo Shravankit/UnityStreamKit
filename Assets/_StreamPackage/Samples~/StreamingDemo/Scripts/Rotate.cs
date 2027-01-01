@@ -1,45 +1,35 @@
 using UnityEngine;
-using WebRTCStream;
+using WebRTCStreamSDK;
 
-public class Rotate : MonoBehaviour
+namespace WebRTCStream
 {
-    [SerializeField] private Transform target;
-
-    [Header("Remote control (optional)")]
-    [SerializeField] private GenericControlReceiver controlReceiver;
-    [Tooltip("The control command's \"target\" string this listens for, e.g. from the dashboard's Send Control form.")]
-    [SerializeField] private string controlTarget = "rotate";
-
-    private void Awake()
+    public class Rotate : MonoBehaviour
     {
-        if (target == null) target = transform;
-    }
+        [SerializeField] private Transform target;
 
-    private void OnEnable()
-    {
-        if (controlReceiver != null)
-            controlReceiver.RegisterHandler(controlTarget, HandleRotateCommand);
-    }
+        [Tooltip("The name the website sends, with the degrees as plain text, e.g. 45.")]
+        [SerializeField] private string controlTarget = "rotate";
 
-    private void OnDisable()
-    {
-        if (controlReceiver != null)
-            controlReceiver.UnregisterHandler(controlTarget, HandleRotateCommand);
-    }
+        private void Awake()
+        {
+            if (target == null) target = transform;
+        }
 
-    /// <summary>Rotate by val degrees around Y. Safe to call directly from code too.</summary>
-    public void RotateObject(int val)
-    {
-        target.Rotate(0, val, 0);
-    }
+        private void OnEnable() => Remote.On<string>(controlTarget, HandleRotateCommand);
+        private void OnDisable() => Remote.Off<string>(controlTarget, HandleRotateCommand);
 
-    // GenericControlReceiver hands us a plain string value — parse it back
-    // into the int RotateObject expects.
-    private void HandleRotateCommand(string value)
-    {
-        if (int.TryParse(value, out int val))
-            RotateObject(val);
-        else
-            Debug.LogWarning($"[Rotate] Received non-integer rotate value: '{value}'");
+        /// <summary>Rotate by val degrees around Y. Safe to call directly from code too.</summary>
+        public void RotateObject(int val)
+        {
+            target.Rotate(0, val, 0);
+        }
+
+        private void HandleRotateCommand(string value)
+        {
+            if (int.TryParse(value, out int val))
+                RotateObject(val);
+            else
+                Debug.LogWarning($"[Rotate] Received non-integer rotate value: '{value}'");
+        }
     }
 }

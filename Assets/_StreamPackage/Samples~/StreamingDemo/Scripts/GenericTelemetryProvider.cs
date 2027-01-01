@@ -6,9 +6,12 @@ using WebRTCStreamSDK;
 
 namespace WebRTCStream
 {
-    ///   2. Assign streamSDK in the inspector (or leave it and call
-    ///      Bind(streamSDK) from code if you'd rather wire it up yourself).
-    ///   3. From any other script: GetComponent<GenericTelemetryProvider>().SetField(...)
+    /// <summary>
+    /// Domain-agnostic telemetry source. Any script can push values to the dashboard:
+    ///   1. Add this component to a GameObject.
+    ///   2. Leave streamSDK empty to use StreamSDK.Instance (needed when the SDK lives in another scene),
+    ///      or assign it in the inspector / call Bind(sdk).
+    ///   3. GetComponent&lt;GenericTelemetryProvider&gt;().SetField(...) or SetFieldSource(...)
     /// </summary>
     [AddComponentMenu("WebRTC Stream SDK/Samples/Generic Telemetry Provider")]
     public class GenericTelemetryProvider : MonoBehaviour, IStreamTelemetryProvider
@@ -21,22 +24,36 @@ namespace WebRTCStream
         // Live values re-evaluated every telemetry tick.
         private readonly Dictionary<string, Func<string>> _fieldSources = new Dictionary<string, Func<string>>();
 
-        private void OnEnable()
+        private bool _registered;
+
+        private void OnEnable() => TryBind();
+
+        private void Start()
         {
-            if (streamSDK != null) streamSDK.RegisterTelemetryProvider(this);
+            if (!_registered) TryBind(); // the SDK may have been created after our OnEnable
         }
 
         private void OnDisable()
         {
-            if (streamSDK != null) streamSDK.UnregisterTelemetryProvider(this);
+            if (streamSDK != null && _registered) streamSDK.UnregisterTelemetryProvider(this);
+            _registered = false;
+        }
+
+        private void TryBind()
+        {
+            if (streamSDK == null) streamSDK = StreamSDK.Instance;
+            if (streamSDK == null || _registered) return;
+            streamSDK.RegisterTelemetryProvider(this);
+            _registered = true;
         }
 
         /// <summary>Bind to a StreamSDK from code instead of the inspector.</summary>
         public void Bind(StreamSDK sdk)
         {
-            if (streamSDK != null && enabled) streamSDK.UnregisterTelemetryProvider(this);
+            if (streamSDK != null && _registered) streamSDK.UnregisterTelemetryProvider(this);
+            _registered = false;
             streamSDK = sdk;
-            if (streamSDK != null && enabled) streamSDK.RegisterTelemetryProvider(this);
+            if (enabled) TryBind();
         }
 
         /// <summary>Set/overwrite a static value. Call this whenever the value changes.</summary>
@@ -47,8 +64,7 @@ namespace WebRTCStream
 
         /// <summary>
         /// Register a live getter for a field — called every telemetry tick so
-        /// the reported value is always current. Use this for anything that
-        /// changes continuously so you don't have to call SetField() yourself.
+        /// the reported value is always current.
         /// </summary>
         public void SetFieldSource(string name, Func<string> getter) => _fieldSources[name] = getter;
 
@@ -80,5 +96,4 @@ namespace WebRTCStream
             }
         }
     }
-
 }

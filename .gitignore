@@ -138,3 +138,4 @@ __pycache__/
 *.bak
 *.backup
 *~
+!/Assets/_StreamPackage/Samples~/

@@ -16,6 +16,7 @@ namespace WebRTCStreamSDK.Editor
         {
             "fd66cc26b6690724188bafc1789139dc", // Lobby
             "8b88eec570c73ad42840127f58f0f9a9", // Streaming
+            "b46e8952868d1834cbf689f1836563f2", // Streaming_Multiplayer
         };
 
         [MenuItem(Menu)]
@@ -24,7 +25,7 @@ namespace WebRTCStreamSDK.Editor
             if (!Apply(out string lobby))
             {
                 EditorUtility.DisplayDialog("WebRTC Stream SDK",
-                    "Import the demo first: Window > Package Manager > WebRTC Stream SDK > Samples > Import.", "OK");
+                    "Import the demo first, or again if it is from before version 1.5.0: Window > Package Manager > WebRTC Stream SDK > Samples > Import.", "OK");
                 return;
             }
 
@@ -52,7 +53,7 @@ namespace WebRTCStreamSDK.Editor
             PlayerSettings.runInBackground = true; // keep streaming while the browser has focus
             AssetDatabase.SaveAssets();
 
-            Debug.Log("[WebRTCStreamSDK] Demo ready: added the Lobby and Streaming scenes to the build list, " +
+            Debug.Log("[WebRTCStreamSDK] Demo ready: added the Lobby, Streaming and Streaming_Multiplayer scenes to the build list, " +
                       "allowed plain HTTP and turned on Run In Background. Press Play in the Lobby scene.");
             return true;
         }

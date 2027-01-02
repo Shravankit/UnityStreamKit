@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using WebRTCStreamSDK.Multiplayer;
 
 namespace WebRTCStreamPackage.Runtime.Internal
 {
@@ -31,7 +32,7 @@ namespace WebRTCStreamPackage.Runtime.Internal
 
     [Serializable] internal class ErrorMsg { public string type; public string message; }
 
-    [Serializable] internal class LaunchMsg { public string type; public string playerId; public string scene; }
+    [Serializable] internal class LaunchMsg { public string type; public string playerId; public string scene; public MultiplayerSession session; }
 
     [Serializable]
     internal class IceMsg

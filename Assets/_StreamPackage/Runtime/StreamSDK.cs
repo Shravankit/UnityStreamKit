@@ -3,6 +3,7 @@ using UnityEngine;
 using Unity.WebRTC;
 using System.Collections;
 using WebRTCStreamSDK.Internal;
+using WebRTCStreamSDK.Multiplayer;
 using System.Collections.Generic;
 using WebRTCStreamPackage.Runtime;
 using WebRTCStreamPackage.Runtime.SO;
@@ -83,6 +84,8 @@ namespace WebRTCStreamSDK
         public string LastServerError { get; private set; }
         public string State => _state;
         public string CurrentScene => _scene;
+        /// <summary>The multiplayer session of the last launch, or null if it was for this player alone. MultiplayerManager joins it.</summary>
+        public MultiplayerSession Session { get; private set; }
         public bool IsRemoteControlEnabled { get; private set; }
 
         private readonly List<IStreamTelemetryProvider> _telemetryProviders = new List<IStreamTelemetryProvider>();
@@ -195,6 +198,7 @@ namespace WebRTCStreamSDK
         public void LeaveLobby()
         {
             _lobbyRequested = false;
+            Session = null;
             if (IsStreaming) StopStreaming(); // ends the network because the lobby is no longer requested
             else EndNetwork();
         }
@@ -445,7 +449,7 @@ namespace WebRTCStreamSDK
             {
                 if (_signaling == sig && _playerId != null && IsStreaming && _mediaStream != null) BuildSessionAndOffer(cfg);
             };
-            sig.OnLaunch += scene =>
+            sig.OnLaunch += (scene, multiplayer) =>
             {
                 if (_signaling != sig) return;
                 if (OnLaunchRequested == null)
@@ -454,6 +458,7 @@ namespace WebRTCStreamSDK
                     PushState(); // the server already marked us 'launching'; correct that
                     return;
                 }
+                Session = multiplayer;
                 if (_state != StateLaunching) _stateBeforeLaunch = _state;
                 _state = StateLaunching;
                 OnLaunchRequested.Invoke(scene);
@@ -461,6 +466,7 @@ namespace WebRTCStreamSDK
             sig.OnReturnToLobby += () =>
             {
                 if (_signaling != sig) return;
+                Session = null;
                 if (OnReturnToLobbyRequested != null) { OnReturnToLobbyRequested.Invoke(); return; }
                 Debug.LogWarning("[WebRTCStreamSDK] Asked to return to the lobby but nothing handles OnReturnToLobbyRequested (update the SceneLauncher).");
                 PushState(); // the server already marked us 'returning'; correct that

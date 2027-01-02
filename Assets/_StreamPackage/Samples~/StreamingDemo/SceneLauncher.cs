@@ -3,6 +3,7 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using WebRTCStreamSDK;
+using WebRTCStreamSDK.Multiplayer;
 
 namespace WebRTCStream
 {
@@ -18,6 +19,10 @@ namespace WebRTCStream
         [SerializeField] private StreamSDK streamSDK;
         [Tooltip("Used when the instructor's request carries no scene name.")]
         [SerializeField] private string defaultScene = "Streaming";
+        [Tooltip("Multiplayer: if the build has a scene with the requested name plus this, it is loaded instead. For example Streaming_Multiplayer for Streaming. Otherwise the requested scene itself is used.")]
+        [SerializeField] private string multiplayerSuffix = "_Multiplayer";
+        [Tooltip("Multiplayer: this prefab is added to the scene when the instructor starts a session, if the scene has no MultiplayerManager of its own. Nothing is added for one player.")]
+        [SerializeField] private MultiplayerManager multiplayerManager;
         [Tooltip("Start streaming the new scene's camera right after it loads.")]
         [SerializeField] private bool streamAfterLoad = true;
         [Tooltip("How long to wait for a camera to appear in the new scene.")]
@@ -33,6 +38,7 @@ namespace WebRTCStream
 
         private bool _loading;
         private bool _returnAfterLoad; // the instructor stopped the scene while it was still loading
+        private bool _wasMultiplayer; // the scene that is open now
         private int _lobbyBuildIndex = -1; // the scene the first launch was made from
 
         private void Awake()
@@ -51,14 +57,23 @@ namespace WebRTCStream
             streamSDK.OnLaunchRequested += Launch;
             streamSDK.OnServerError += HandleServerError;
             streamSDK.OnReturnToLobbyRequested += StopScene;
+            SceneManager.sceneLoaded += AddMultiplayerManager;
         }
 
         private void OnDisable()
         {
+            SceneManager.sceneLoaded -= AddMultiplayerManager;
             if (streamSDK == null) return;
             streamSDK.OnLaunchRequested -= Launch;
             streamSDK.OnServerError -= HandleServerError;
             streamSDK.OnReturnToLobbyRequested -= StopScene;
+        }
+
+        // Called before the Start() of the scene's scripts, so the vehicle is locked in time.
+        private void AddMultiplayerManager(Scene scene, LoadSceneMode mode)
+        {
+            if (!_loading || _returnAfterLoad || mode != LoadSceneMode.Single || streamSDK.Session == null) return;
+            if (multiplayerManager != null && MultiplayerManager.Current == null) Instantiate(multiplayerManager);
         }
 
         // The server rejected this player during an exercise: only the lobby scene has the login panel.
@@ -116,7 +131,10 @@ namespace WebRTCStream
 
             Debug.Log($"[SceneLauncher] Requested: {scene}");
 
-            int buildIndex = FindSceneBuildIndex(scene);
+            bool multiplayer = streamSDK.Session != null;
+            int buildIndex = -1;
+            if (multiplayer) buildIndex = FindSceneBuildIndex(WithoutExtension(scene) + multiplayerSuffix, false);
+            if (buildIndex < 0) buildIndex = FindSceneBuildIndex(scene);
 
             // Scene not found
             if (buildIndex < 0)
@@ -150,8 +168,9 @@ namespace WebRTCStream
             }
 
             // Load by Build Index
+            // A multiplayer scene is loaded again for a new session, and when its player continues alone.
             if (buildIndex >= 0 &&
-                buildIndex != SceneManager.GetActiveScene().buildIndex)
+                (buildIndex != SceneManager.GetActiveScene().buildIndex || multiplayer || _wasMultiplayer))
             {
                 Debug.Log(
                     $"[SceneLauncher] Loading Build Index: {buildIndex}"
@@ -186,6 +205,8 @@ namespace WebRTCStream
                 );
             }
 
+            _wasMultiplayer = multiplayer;
+
             // Logged out or rejected by the server while loading: do not start a stream without a login.
             if (launchedFromLobby && !streamSDK.IsInLobby)
             {
@@ -207,15 +228,22 @@ namespace WebRTCStream
                 Camera cam = null;
                 float waited = 0f;
 
-                while (cam == null && waited < cameraWaitSeconds && !_returnAfterLoad)
+                while (waited < cameraWaitSeconds && !_returnAfterLoad)
                 {
                     cam = FindStreamCamera();
 
-                    if (cam == null)
+                    // The player's object may bring its own camera, and the server chooses the object.
+                    var players = MultiplayerManager.Current;
+                    bool ready = players == null || players.LocalPlayer != null;
+                    if (multiplayer && players == null)
                     {
-                        waited += Time.unscaledDeltaTime;
-                        yield return null;
+                        Debug.LogError($"[SceneLauncher] '{scene}' has no MultiplayerManager, and none is set on the SceneLauncher, so this player is alone in it.");
+                        multiplayer = false; // say it once
                     }
+
+                    if (cam != null && ready) break;
+                    waited += Time.unscaledDeltaTime;
+                    yield return null;
                 }
 
                 if (_returnAfterLoad) // stopped while waiting for the camera
@@ -248,7 +276,10 @@ namespace WebRTCStream
             Debug.Log($"[SceneLauncher] Scene launched successfully: {scene}");
         }
 
-        private static int FindSceneBuildIndex(string requestedScene)
+        private static string WithoutExtension(string scene) =>
+            scene.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) ? scene.Substring(0, scene.Length - 6) : scene;
+
+        private static int FindSceneBuildIndex(string requestedScene, bool required = true)
         {
             if (string.IsNullOrWhiteSpace(requestedScene))
                 return -1;
@@ -285,7 +316,7 @@ namespace WebRTCStream
                 }
             }
 
-            Debug.LogError(
+            if (required) Debug.LogError(
                 $"[SceneLauncher] Scene '{requestedScene}' was not found " +
                 "in the active Build Profile scene list."
             );

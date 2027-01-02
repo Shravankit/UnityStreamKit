@@ -1,8 +1,8 @@
 {
   "name": "com.stream.webrtcstream",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "displayName": "WebRTC Stream SDK",
-  "description": "GPU-accelerated WebRTC streaming for Unity, with signaling, player lobby, scene launching, telemetry, and remote control.",
+  "description": "GPU-accelerated WebRTC streaming for Unity, with signaling, player lobby, scene launching, telemetry, remote control, and multiplayer.",
   "unity": "2021.3",
   "dependencies": {
     "com.unity.webrtc": "3.0.0-pre.7"
@@ -17,7 +17,8 @@
     "sdk",
     "lobby",
     "telemetry",
-    "remote-control"
+    "remote-control",
+    "multiplayer"
   ],
   "author": {
     "name": "Sravan Kumar"
@@ -25,7 +26,7 @@
   "samples": [
     {
       "displayName": "Lobby and Streaming Demo",
-      "description": "Lobby login, player readiness, instructor-triggered scene launching, camera streaming, telemetry, and control examples.",
+      "description": "Lobby login, player readiness, instructor-triggered scene launching, camera streaming, telemetry, control examples, and a multiplayer scene.",
       "path": "Samples~/StreamingDemo"
     }
   ]

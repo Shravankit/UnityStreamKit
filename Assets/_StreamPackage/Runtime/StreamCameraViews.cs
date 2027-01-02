@@ -1,11 +1,12 @@
 using UnityEngine;
+using WebRTCStreamSDK.Multiplayer;
 
 namespace WebRTCStreamSDK
 {
     /// <summary>
     /// The camera views the instructor can choose on the website. Only the streamed camera moves; the player's own view
     /// stays as it is. StreamSDK adds this by itself. The camera looks at the target of a CameraViewManager, otherwise
-    /// at the Rigidbody the camera is on, otherwise at the object tagged "Player".
+    /// at this player's multiplayer object, the Rigidbody the camera is on, otherwise at the object tagged "Player".
     /// </summary>
     [AddComponentMenu("")]
     [DefaultExecutionOrder(32001)] // after the vehicle, game scripts and StreamCameraFollower have moved
@@ -117,6 +118,9 @@ namespace WebRTCStreamSDK
         {
             manager = CameraViewManager.Current;
             if (manager != null && manager.Target != null) return manager.Target;
+
+            var multiplayer = MultiplayerManager.Current;
+            if (multiplayer != null && multiplayer.LocalPlayer != null) return multiplayer.LocalPlayer.transform;
 
             var bodies = GetComponentsInParent<Rigidbody>();
             if (bodies.Length > 0) return bodies[bodies.Length - 1].transform; // the outermost one

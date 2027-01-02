@@ -5,6 +5,7 @@ using System.Collections;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using WebRTCStreamPackage.Runtime.SO;
+using WebRTCStreamSDK.Multiplayer;
 
 namespace WebRTCStreamPackage.Runtime.Internal
 {
@@ -15,7 +16,7 @@ namespace WebRTCStreamPackage.Runtime.Internal
         public event Action<string> OnAnswer;
         public event Action<string, string, int> OnIce;
         public event Action OnViewerLeft;      // the dashboard viewer went away: send a fresh offer
-        public event Action<string> OnLaunch;  // the instructor asked this player to load a scene
+        public event Action<string, MultiplayerSession> OnLaunch; // load this scene; the session is null for one player alone
         public event Action OnReturnToLobby;   // the instructor stopped the scene, or ended the Co-op Drive session
         public event Action<string> OnServerError; // the server rejected us ("error" message): final, do not reconnect
         public event Action<string> OnError;
@@ -134,7 +135,9 @@ namespace WebRTCStreamPackage.Runtime.Internal
                     OnViewerLeft?.Invoke();
                     break;
                 case "launch":
-                    OnLaunch?.Invoke(JsonUtility.FromJson<LaunchMsg>(json).scene);
+                    var launch = JsonUtility.FromJson<LaunchMsg>(json);
+                    // Without a key the multiplayer server is not running, and the player plays alone.
+                    OnLaunch?.Invoke(launch.scene, string.IsNullOrEmpty(launch.session?.key) ? null : launch.session);
                     break;
                 case "return_to_lobby":
                 case "session_ended":

@@ -16,10 +16,10 @@ and select the extracted `package.json`.
 In Package Manager, choose **+ > Add package from git URL...** and enter:
 
 ```text
-https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.4.0
+https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.5.0
 ```
 
-Replace `v1.4.0` with the release tag you want to install.
+Replace `v1.5.0` with the release tag you want to install.
 
 ### Try the demo
 
@@ -57,6 +57,39 @@ controlChannel.send(JSON.stringify({
 
 Messages from Unity arrive in the same format on the `telemetry` data channel. See `WeatherExample.cs` and
 `ObstacleExample.cs` in the demo.
+
+## Multiplayer
+
+Students use the same lobby. If the instructor starts a Co-op Drive session, they enter one scene together; otherwise the
+normal scene opens. Needs the multiplayer server of the website project, see
+[PROTOCOL.md](Assets/_StreamPackage/Runtime/Multiplayer/PROTOCOL.md).
+
+1. Put a **Network Player** on the root of each prefab a player can be: a car, a person, anything. Add the scripts that read
+   the keyboard or steering wheel to its **Only For Owner** list. Position and rotation are sent by themselves.
+2. Add a **Multiplayer Manager** to the scene and set:
+   - **Main Object**: the player's own vehicle, already in the scene. Alone it stays where it is. In a session it is put on
+     the spawn point the instructor chose, or a random free one.
+   - **Default Object**: the prefab the other players see for it.
+   - **Objects**: what else the instructor can choose, by name. The chosen one then replaces the main object.
+   - **Spawn Points**: one for each player.
+   To have it only when the instructor starts a session, make the manager a prefab instead, set it as **Multiplayer Manager**
+   on the lobby's **Scene Launcher**, and remove it from the scene. Leave its Main Object and Spawn Points empty: the vehicle
+   with the Network Player and the objects with a **Spawn Point** component are found in the scene.
+3. The same scene works for one player and for a session. For a different multiplayer scene, name it like the normal one plus
+   `_Multiplayer`, for example `Streaming_Multiplayer`, and add it to the Scene List.
+
+Send anything else from your own scripts:
+
+```csharp
+using WebRTCStreamSDK.Multiplayer;
+
+var player = GetComponent<NetworkPlayer>();
+if (player.IsMine) player.Set("steer", 0.5f);   // newest value, 30 times a second (UDP)
+float steer = player.GetFloat("steer");          // the same value on every player's PC
+if (player.IsMine) player.Send("horn");          // happens once and always arrives while connected (TCP)
+player.Received += (name, data) => Debug.Log(name);
+player.Collided += (other, point, speed) => Debug.Log($"Hit {other.PlayerName} at {speed} m/s");
+```
 
 ## Feedback
 

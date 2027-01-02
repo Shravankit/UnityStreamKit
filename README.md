@@ -16,10 +16,10 @@ and select the extracted `package.json`.
 In Package Manager, choose **+ > Add package from git URL...** and enter:
 
 ```text
-https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.3.1
+https://github.com/Shravankit/UnityStreamKit.git?path=/Assets/_StreamPackage#v1.4.0
 ```
 
-Replace `v1.3.1` with the release tag you want to install.
+Replace `v1.4.0` with the release tag you want to install.
 
 ### Try the demo
 

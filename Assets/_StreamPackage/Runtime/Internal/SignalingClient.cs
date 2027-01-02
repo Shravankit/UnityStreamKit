@@ -16,6 +16,7 @@ namespace WebRTCStreamPackage.Runtime.Internal
         public event Action<string, string, int> OnIce;
         public event Action OnViewerLeft;      // the dashboard viewer went away: send a fresh offer
         public event Action<string> OnLaunch;  // the instructor asked this player to load a scene
+        public event Action OnReturnToLobby;   // the instructor stopped the scene, or ended the Co-op Drive session
         public event Action<string> OnServerError; // the server rejected us ("error" message): final, do not reconnect
         public event Action<string> OnError;
         public event Action OnClosed;
@@ -134,6 +135,10 @@ namespace WebRTCStreamPackage.Runtime.Internal
                     break;
                 case "launch":
                     OnLaunch?.Invoke(JsonUtility.FromJson<LaunchMsg>(json).scene);
+                    break;
+                case "return_to_lobby":
+                case "session_ended":
+                    OnReturnToLobby?.Invoke();
                     break;
                 case "error":
                     OnServerError?.Invoke(JsonUtility.FromJson<ErrorMsg>(json).message);

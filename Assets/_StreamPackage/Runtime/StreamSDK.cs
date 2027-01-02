@@ -34,6 +34,7 @@ namespace WebRTCStreamSDK
         private static int _updateUsers;
 
         private const float RegisterTimeoutSeconds = 8f;
+        private const string CameraTarget = "camera"; // name of the camera view message, both ways
 
         [SerializeField] private StreamConfig config;
 
@@ -48,6 +49,9 @@ namespace WebRTCStreamSDK
 
         /// <summary>The instructor asked this player to load a scene (argument = scene name, may be empty).</summary>
         public event Action<string> OnLaunchRequested;
+
+        /// <summary>The instructor stopped the scene: this player has to go back to the lobby. SceneLauncher does that.</summary>
+        public event Action OnReturnToLobbyRequested;
 
         /// <summary>
         /// The server rejected this player (argument = its message), e.g. because the login expired. Streaming and the
@@ -88,6 +92,7 @@ namespace WebRTCStreamSDK
         private Camera _streamCamera;
         private RenderTexture _previousTarget;
         private bool _previousEnabled;
+        private StreamCameraViews _views; // moves the streamed camera when the instructor chooses a view
         private Camera _ownedCamera; // created for this stream, destroyed when it stops
         private RenderTexture _rt;
         private MediaStream _mediaStream;
@@ -264,6 +269,8 @@ namespace WebRTCStreamSDK
             _mediaStream?.Dispose(); _mediaStream = null;
             ReleaseUpdateLoop();
 
+            if (_views != null) _views.Remove();
+            _views = null;
             if (_streamCamera != null)
             {
                 _streamCamera.enabled = _previousEnabled; // before the texture goes, so it never draws to the screen
@@ -354,6 +361,7 @@ namespace WebRTCStreamSDK
 
             if (IsPlayersView(streamCamera)) streamCamera = _ownedCamera = StreamCameraFollower.Create(streamCamera);
 
+            _views = StreamCameraViews.Add(streamCamera);
             _streamCamera = streamCamera;
             _previousTarget = streamCamera.targetTexture;
             _previousEnabled = streamCamera.enabled;
@@ -450,6 +458,13 @@ namespace WebRTCStreamSDK
                 _state = StateLaunching;
                 OnLaunchRequested.Invoke(scene);
             };
+            sig.OnReturnToLobby += () =>
+            {
+                if (_signaling != sig) return;
+                if (OnReturnToLobbyRequested != null) { OnReturnToLobbyRequested.Invoke(); return; }
+                Debug.LogWarning("[WebRTCStreamSDK] Asked to return to the lobby but nothing handles OnReturnToLobbyRequested (update the SceneLauncher).");
+                PushState(); // the server already marked us 'returning'; correct that
+            };
             sig.OnServerError += message => { if (_signaling == sig) HandleServerError(message); };
             sig.OnError += err =>
             {
@@ -522,6 +537,7 @@ namespace WebRTCStreamSDK
                 if (_session != session) return;
                 if (_telemetryRoutine != null) StopCoroutine(_telemetryRoutine);
                 _telemetryRoutine = StartCoroutine(TelemetryRoutine(cfg));
+                SendCurrentView();
             };
             session.OnDataChannelClose += () =>
             {
@@ -565,13 +581,27 @@ namespace WebRTCStreamSDK
             if (!IsRemoteControlEnabled)
             {
                 Debug.Log($"[WebRTCStreamSDK] Ignored control command '{packet.target}' — remote control is disabled for this player.");
+                if (packet.target == CameraTarget) SendCurrentView();
                 return;
             }
 
             bool handled = Remote.Dispatch(packet.target, packet.value);
+            // The camera views are built in. A project that listens to "camera" itself replaces them.
+            if (!handled && packet.target == CameraTarget && _views != null)
+            {
+                handled = true;
+                _views.Show(packet.value);
+                SendCurrentView();
+            }
             if (!handled && OnControlReceived == null)
                 Debug.LogWarning($"[WebRTCStreamSDK] Received '{packet.target}' but nothing listens to it. Use Remote.On(\"{packet.target}\", ...).");
             OnControlReceived?.Invoke(new ControlCommand { target = packet.target, value = packet.value });
+        }
+
+        // The website shows the view we are really on. A project that listens to "camera" itself reports its own.
+        private void SendCurrentView()
+        {
+            if (_views != null && !Remote.HasListener(CameraTarget)) SendControl(CameraTarget, _views.Current);
         }
 
         private string ResolvePlayerName(StreamConfig cfg)

@@ -32,6 +32,7 @@ namespace WebRTCStream
         private const string SceneMissingMessage = "This scene is not installed";
 
         private bool _loading;
+        private bool _returnAfterLoad; // the instructor stopped the scene while it was still loading
         private int _lobbyBuildIndex = -1; // the scene the first launch was made from
 
         private void Awake()
@@ -49,6 +50,7 @@ namespace WebRTCStream
 
             streamSDK.OnLaunchRequested += Launch;
             streamSDK.OnServerError += HandleServerError;
+            streamSDK.OnReturnToLobbyRequested += StopScene;
         }
 
         private void OnDisable()
@@ -56,12 +58,29 @@ namespace WebRTCStream
             if (streamSDK == null) return;
             streamSDK.OnLaunchRequested -= Launch;
             streamSDK.OnServerError -= HandleServerError;
+            streamSDK.OnReturnToLobbyRequested -= StopScene;
         }
 
         // The server rejected this player during an exercise: only the lobby scene has the login panel.
         private void HandleServerError(string message)
         {
             if (!_loading) ReturnToLobby(); // otherwise LoadRoutine notices once the scene has loaded
+        }
+
+        /// <summary>Leave the scene and wait in the lobby for the next one. Called when the instructor stops the scene.</summary>
+        public void StopScene()
+        {
+            if (_loading) { _returnAfterLoad = true; return; } // LoadRoutine does it once the scene has loaded
+
+            streamSDK.StopStreaming();
+            streamSDK.SetState(StreamSDK.StateWaiting, "");
+
+            // The scene may have paused the game or hidden the mouse, which the lobby needs.
+            Time.timeScale = 1f;
+            AudioListener.pause = false;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            ReturnToLobby();
         }
 
         private void ReturnToLobby()
@@ -90,6 +109,7 @@ namespace WebRTCStream
         private IEnumerator LoadRoutine(string scene)
         {
             _loading = true;
+            _returnAfterLoad = false;
 
             string activeScene = SceneManager.GetActiveScene().name;
             bool launchedFromLobby = streamSDK.IsInLobby;
@@ -174,13 +194,20 @@ namespace WebRTCStream
                 yield break;
             }
 
+            if (_returnAfterLoad)
+            {
+                _loading = false;
+                StopScene();
+                yield break;
+            }
+
             // Find streaming camera
             if (streamAfterLoad)
             {
                 Camera cam = null;
                 float waited = 0f;
 
-                while (cam == null && waited < cameraWaitSeconds)
+                while (cam == null && waited < cameraWaitSeconds && !_returnAfterLoad)
                 {
                     cam = FindStreamCamera();
 
@@ -189,6 +216,13 @@ namespace WebRTCStream
                         waited += Time.unscaledDeltaTime;
                         yield return null;
                     }
+                }
+
+                if (_returnAfterLoad) // stopped while waiting for the camera
+                {
+                    _loading = false;
+                    StopScene();
+                    yield break;
                 }
 
                 if (cam == null)

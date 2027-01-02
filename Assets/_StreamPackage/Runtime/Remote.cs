@@ -47,6 +47,8 @@ namespace WebRTCStreamSDK
             return true;
         }
 
+        internal static bool HasListener(string name) => _listeners.ContainsKey(name);
+
         /// <summary>Returns false if nobody listens to this name.</summary>
         internal static bool Dispatch(string name, string text)
         {
